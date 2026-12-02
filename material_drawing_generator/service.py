@@ -41,7 +41,7 @@ def _preflight_output_targets(
     template: SiteTemplate,
     requested: set[str],
     workbook: WorkbookData,
-) -> None:
+) -> list[Path]:
     """Reject colliding CAD names and destinations that would replace inputs."""
     output_root = Path(output_directory).resolve()
     cad_requested = bool({"dxf", "dwg"}.intersection(requested))
@@ -80,6 +80,45 @@ def _preflight_output_targets(
                 f"CAD 输出目标“{target}”与输入图框“{frame_path}”相同；"
                 "为保护原图框，未创建输出或修改 Excel。"
             )
+    return destinations
+
+
+class OutputOverwriteRequired(ValueError):
+    def __init__(self, paths: list[Path]):
+        self.paths = paths
+        super().__init__("输出文件已存在，需要确认覆盖：\n" + "\n".join(str(path) for path in paths))
+
+
+def existing_output_files(excel_path, output_directory, template, formats, workbook) -> list[Path]:
+    """List the exact batch targets before the GUI asks for overwrite consent."""
+    targets = _preflight_output_targets(excel_path, output_directory, template, set(formats), workbook)
+    return [path for path in targets if path.exists()]
+
+
+def _check_output_approval(targets, approved_paths) -> None:
+    approved = {_path_key(path) for path in approved_paths}
+    blocked = []
+    for target in targets:
+        if target.exists():
+            if not target.is_file():
+                raise ValueError(f"输出目标不是文件：{target}")
+            if _path_key(target) not in approved:
+                blocked.append(target)
+    if blocked:
+        raise OutputOverwriteRequired(blocked)
+
+
+def _sheet_metadata(sheet, workbook, version, drawing_date, revision_dates):
+    record = workbook.drawing_list.record_for_sheet(sheet.name) if workbook.drawing_list is not None else None
+    if workbook.drawing_list is not None and record is None:
+        raise ValueError(f"图纸列表中找不到与工作表“{sheet.name}”对应的图纸名称。")
+    resolved_date = record.earliest_date if record and record.version_dates else drawing_date or date.today().isoformat()
+    return DrawingMetadata(
+        drawing_number=record.drawing_number if record else "",
+        version=record.latest_version if record and record.latest_version else version,
+        drawing_date=resolved_date,
+        revision_dates=record.revision_dates if record and record.revision_dates else revision_dates or [resolved_date],
+    )
 
 
 @dataclass(slots=True)
@@ -155,6 +194,7 @@ def generate_drawings(
     descending: bool = False,
     cad_output_scale: int | None = None,
     auto_text_shrink_steps: int | None = None,
+    overwrite_paths: set[str | Path] | None = None,
 ) -> GenerationResult:
     configured_cad_scale = template.data.get("cad_output_scale", DEFAULT_CAD_OUTPUT_SCALE)
     selected_cad_scale = validate_cad_output_scale(
@@ -165,6 +205,7 @@ def generate_drawings(
         configured_shrink_steps if auto_text_shrink_steps is None else auto_text_shrink_steps
     )
     template = SiteTemplate(template.path, copy.deepcopy(template.data))
+    template.data.setdefault("material_symbols", {})["enabled"] = True
     template.data.setdefault("dynamic_table_layout", {})["auto_text_shrink_steps"] = selected_shrink_steps
     logger.info(
         "开始生成图纸：Excel=%s，模板=%s，格式=%s",
@@ -182,7 +223,11 @@ def generate_drawings(
         raise ValueError("当前程序目录缺少 DWG 转换组件，请补齐组件后生成 DWG；PDF/DXF 可独立使用。尚未开始生成或修改 Excel。")
     workbook = read_workbook(excel_path, template, descending=descending)
     output_root = Path(output_directory).resolve()
-    _preflight_output_targets(excel_path, output_root, template, requested, workbook)
+    targets = _preflight_output_targets(excel_path, output_root, template, requested, workbook)
+    approved_paths = set(overwrite_paths or ())
+    _check_output_approval(targets, approved_paths)
+    for sheet in workbook.sheets:
+        _sheet_metadata(sheet, workbook, version, drawing_date, revision_dates)
     material_plans = None
     from .drawing import _prepare_tables
     if template.material_symbols_enabled:
@@ -220,13 +265,14 @@ def generate_drawings(
         return _generate_files(
             excel_path, output_root, template, requested, workbook, highlight_result,
             version, drawing_date, revision_dates, Path(staging), material_plans,
-            selected_cad_scale, table_layout_results,
+            selected_cad_scale, table_layout_results, approved_paths,
         )
 
 
 def _generate_files(excel_path, output_root, template, requested, workbook, highlight_result,
                     version, drawing_date, revision_dates, staging, material_plans=None,
-                    cad_output_scale=DEFAULT_CAD_OUTPUT_SCALE, table_layout_results=None) -> GenerationResult:
+                    cad_output_scale=DEFAULT_CAD_OUTPUT_SCALE, table_layout_results=None,
+                    approved_paths=()) -> GenerationResult:
     table_layout_results = table_layout_results or {}
     material_reports = {}
     pending_publication = []
@@ -242,30 +288,7 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
             )
     generated: list[GeneratedSheet] = []
     for sheet in workbook.sheets:
-        record = (
-            workbook.drawing_list.record_for_sheet(sheet.name)
-            if workbook.drawing_list is not None
-            else None
-        )
-        if workbook.drawing_list is not None and record is None:
-            raise ValueError(f"图纸列表中找不到与工作表“{sheet.name}”对应的图纸名称。")
-        resolved_version = record.latest_version if record and record.latest_version else version
-        resolved_date = (
-            record.latest_date
-            if record and record.latest_date
-            else drawing_date or date.today().isoformat()
-        )
-        resolved_revisions = (
-            record.revision_dates
-            if record and record.revision_dates
-            else revision_dates or [resolved_date]
-        )
-        metadata = DrawingMetadata(
-            drawing_number=record.drawing_number if record else "",
-            version=resolved_version,
-            drawing_date=resolved_date,
-            revision_dates=resolved_revisions,
-        )
+        metadata = _sheet_metadata(sheet, workbook, version, drawing_date, revision_dates)
         base_name = safe_filename(sheet.name)
         sheet_result = GeneratedSheet(
             name=sheet.name,
@@ -382,9 +405,7 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
     report_path = output_root / "生成报告.json"
     if book is not None:
         book.save()
-        book.path.replace(combined_path)
-    for staged, destination in pending_publication:
-        staged.replace(destination)
+        pending_publication.append((book.path, combined_path))
     report_payload = {
         "source_excel": str(Path(excel_path).resolve()),
         "template": template.name,
@@ -401,10 +422,16 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
             "sheets": table_layout_results,
         },
     }
-    report_path.write_text(
+    staged_report = staging / "report.json"
+    staged_report.write_text(
         json.dumps(report_payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    pending_publication.append((staged_report, report_path))
+    # Recheck the complete batch: files may have appeared since confirmation.
+    _check_output_approval([destination for _, destination in pending_publication], approved_paths)
+    for staged, destination in pending_publication:
+        staged.replace(destination)
     logger.info("全部生成完成：%d 张，报告=%s", len(generated), report_path)
     return GenerationResult(
         source_excel=str(Path(excel_path).resolve()),

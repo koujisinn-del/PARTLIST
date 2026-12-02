@@ -9,11 +9,71 @@ import ezdxf
 from material_drawing_generator.cad_integrity import (
     _style_signature, write_compatibility_dxf, validate_roundtrip, validate_dwg_resources,
 )
-from material_drawing_generator.drawing import CadAdapter, _converter_root, convert_dxf_to_dwg
+from material_drawing_generator.drawing import CadAdapter, _converter_root, convert_dxf_to_dwg, render_cad_pdf
 from material_drawing_generator.text_pdf import TextPdfBook
 
 
 class TextVisibilityTests(unittest.TestCase):
+    @unittest.skipUnless((_converter_root() / "dwgwrite.exe").is_file(), "LibreDWG writer unavailable")
+    @unittest.skipUnless((_converter_root() / "dwg2dxf.exe").is_file(), "LibreDWG reader unavailable")
+    def test_mtext_optional_width_roundtrips_with_content_font_and_width_checks(self):
+        import hashlib
+        from material_drawing_generator.template import SiteTemplate, default_template_path
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frame = root / "frame.dxf"
+            original = ezdxf.new("R2007")
+            original.styles.get("Standard").dxf.font = "Arial.ttf"
+            original.modelspace().add_mtext(
+                r"{\fArial|b1|i1;DefaultWidth MiXeD}",
+                dxfattribs={"insert": (20, 20), "char_height": 2.5},
+            )
+            original.modelspace().add_mtext(
+                r"{\fArial|b1|i1;ExplicitWidth MiXeD}",
+                dxfattribs={"insert": (20, 35), "char_height": 2.5, "width": 45.0},
+            )
+            original.saveas(frame)
+            source_hash = hashlib.sha256(frame.read_bytes()).hexdigest()
+
+            source = root / "source.dxf"
+            adapter = CadAdapter(source, 420, 297, frame)
+            frame_texts = list(adapter.doc.modelspace().query("MTEXT"))
+            self.assertEqual(len(frame_texts), 2)
+            self.assertFalse(frame_texts[0].dxf.hasattr("width"))
+            self.assertEqual(frame_texts[1].dxf.width, 45.0)
+            self.assertTrue(all(r"\fYu Gothic Light|b0|i0;" in text.text for text in frame_texts))
+            adapter.save()
+
+            pdf = root / "mtext.pdf"
+            render_cad_pdf(source, pdf, SiteTemplate.load(default_template_path()))
+            self.assertGreater(pdf.stat().st_size, 1000)
+
+            dwg = root / "mtext.dwg"
+            convert_dxf_to_dwg(source, dwg)
+            self.assertGreater(dwg.stat().st_size, 1000)
+            reread = root / "roundtrip.dxf"
+            result = subprocess.run(
+                [str(_converter_root() / "dwg2dxf.exe"), "-y", "-o", str(reread), str(dwg)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            reread_doc = ezdxf.readfile(reread)
+            readback_texts = list(reread_doc.modelspace().query("MTEXT"))
+            self.assertEqual([text.text for text in readback_texts], [text.text for text in frame_texts])
+            self.assertEqual([text.dxf.style for text in readback_texts], ["Standard", "Standard"])
+            self.assertEqual(reread_doc.styles.get("Standard").dxf.font, "YuGothL.ttc")
+            self.assertAlmostEqual(readback_texts[1].dxf.width, 45.0)
+            validate_roundtrip(source, reread)
+
+            corrupted = ezdxf.readfile(reread)
+            corrupted.modelspace().query("MTEXT")[1].dxf.width += 1.0
+            changed = root / "corrupted.dxf"
+            corrupted.saveas(changed)
+            with self.assertRaisesRegex(ValueError, "文字/实体不一致"):
+                validate_roundtrip(source, changed)
+            self.assertEqual(hashlib.sha256(frame.read_bytes()).hexdigest(), source_hash)
+
     @unittest.skipUnless((_converter_root() / "dwgwrite.exe").is_file(), "Optional approved DWG converter is not installed")
     def test_equal_alignment_points_survive_real_dwg_conversion(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -127,7 +187,10 @@ class TextVisibilityTests(unittest.TestCase):
             source = root / "source.dxf"
             adapter = CadAdapter(source, 420, 297, frame)
             for name in ("Standard", "MS UI Gothic"):
-                self.assertEqual(_style_signature(original.styles.get(name)), _style_signature(adapter.doc.styles.get(name)))
+                style = adapter.doc.styles.get(name)
+                self.assertEqual(style.dxf.font, "YuGothL.ttc")
+                self.assertEqual(style.dxf.bigfont, "")
+                self.assertEqual(style.get_extended_font_data(), ("Yu Gothic Light", False, False))
             before = [_style_signature(s) for s in adapter.doc.styles]
             book = TextPdfBook(root / "text.pdf", 420, 297)
             book.add_cad_page(adapter.doc, "test")
@@ -138,7 +201,10 @@ class TextVisibilityTests(unittest.TestCase):
             write_compatibility_dxf(source, compat)
             reread = ezdxf.readfile(compat)
             for name in ("Standard", "MS UI Gothic"):
-                self.assertEqual(_style_signature(original.styles.get(name)), _style_signature(reread.styles.get(name)))
+                style = reread.styles.get(name)
+                self.assertEqual(style.dxf.font, "YuGothL.ttc")
+                self.assertEqual(style.dxf.bigfont, "")
+                self.assertEqual(style.get_extended_font_data(), ("Yu Gothic Light", False, False))
 
     def test_fit_and_aligned_text_keep_both_meaningful_points(self):
         with tempfile.TemporaryDirectory() as directory:

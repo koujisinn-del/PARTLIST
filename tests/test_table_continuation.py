@@ -19,7 +19,7 @@ class TableContinuationTests(unittest.TestCase):
         source_row = 2
         for name, count, category in groups:
             for index in range(count):
-                rows.append(SectionRow(source_row, name, category, position=f"P{index}", section=f"H-{source_row}"))
+                rows.append(SectionRow(source_row, name, category, position=f"P{index}", section=f"H-{source_row}", material="SS400"))
                 source_row += 1
         return SheetData("2F", 1, rows, group_section_rows(rows, self.template.category_order))
 
@@ -34,9 +34,9 @@ class TableContinuationTests(unittest.TestCase):
         first, second = columns
         self.assertEqual(first[0]["title"], "大梁部材リスト")
         self.assertEqual(second[0]["title"], "大梁部材リスト (2)")
-        self.assertEqual([group.member_name for group in first[1]], ["G1"])
-        self.assertEqual([(g.member_name, len(g.rows)) for g in second[1]], [("g2", 40), ("G3", 20)])
-        self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for row in sheet.source_rows])
+        self.assertEqual([group.member_name for group in first[1]], ["G1", "G3"])
+        self.assertEqual([(g.member_name, len(g.rows)) for g in second[1]], [("g2", 40)])
+        self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for group in sheet.groups for row in group.rows])
         for table, _groups, _size in columns:
             self.assertEqual([column["label"] for column in table["columns"]], [column["label"] for column in first[0]["columns"]])
             self.assertEqual(table["row_height"], 2.5)
@@ -122,7 +122,8 @@ class TableContinuationTests(unittest.TestCase):
         self.assertIn("大梁部材リスト (2)", values)
         self.assertEqual(values.count("G1"), 1)
         self.assertEqual(values.count("G2"), 1)
-        self.assertEqual({size for _value, size, *_ in adapter.texts}, {1.0})
+        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" not in value}, {1.0})
+        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" in value}, {1.5})
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 
@@ -22,7 +23,7 @@ def source_text(value: Any) -> str:
 
 
 def natural_sort_key(value: str):
-    text = normalized_text(value).casefold()
+    text = normalized_text(value)
     parts = re.split(r"(\d+(?:\.\d+)?)", text)
     key: list[tuple[int, Any]] = []
     for part in parts:
@@ -78,11 +79,11 @@ class SheetData:
         return sum(len(group.rows) for group in self.groups)
 
     def groups_for_category(self, category: str) -> list[MemberGroup]:
-        wanted = normalized_text(category).casefold()
+        wanted = normalized_text(category)
         return [
             group
             for group in self.groups
-            if normalized_text(group.category).casefold() == wanted
+            if normalized_text(group.category) == wanted
         ]
 
     @property
@@ -90,7 +91,7 @@ class SheetData:
         result: list[str] = []
         seen: set[str] = set()
         for group in self.groups:
-            key = normalized_text(group.category).casefold()
+            key = normalized_text(group.category)
             if key and key not in seen:
                 seen.add(key)
                 result.append(group.category)
@@ -120,6 +121,24 @@ class DrawingRecord:
     def revision_dates(self) -> list[str]:
         return [date_value for _, date_value, _ in self.version_dates]
 
+    @property
+    def earliest_date(self) -> str:
+        """Return the chronologically earliest revision date, rejecting bad dates."""
+        dated: list[tuple[date, str]] = []
+        for _, value, _ in self.version_dates:
+            match = re.fullmatch(r"\s*(\d{2}|\d{4})[-./](\d{1,2})[-./](\d{1,2})\s*", value)
+            if not match:
+                raise ValueError(f"图纸“{self.drawing_name}”的版本日期无效：{value!r}")
+            year, month, day = (int(part) for part in match.groups())
+            if year < 100:
+                year += 2000
+            try:
+                parsed = date(year, month, day)
+            except ValueError as exc:
+                raise ValueError(f"图纸“{self.drawing_name}”的版本日期无效：{value!r}") from exc
+            dated.append((parsed, value.strip()))
+        return min(dated, key=lambda item: item[0])[1] if dated else ""
+
 
 @dataclass(slots=True)
 class DrawingListData:
@@ -134,19 +153,19 @@ class DrawingListData:
     submission_date: str = ""
 
     def record_for_sheet(self, sheet_name: str) -> DrawingRecord | None:
-        wanted = normalized_text(sheet_name).casefold()
+        wanted = normalized_text(sheet_name)
         for record in self.records:
-            if normalized_text(record.drawing_name).casefold() == wanted:
+            if normalized_text(record.drawing_name) == wanted:
                 return record
         return None
 
     def highlighted_cells(self) -> set[tuple[int, int]]:
         if not self.submission_date:
             return set()
-        wanted = normalized_text(self.submission_date).casefold()
+        wanted = normalized_text(self.submission_date)
         cells: set[tuple[int, int]] = set()
         for record in self.records:
-            if normalized_text(record.latest_date).casefold() != wanted:
+            if normalized_text(record.latest_date) != wanted:
                 continue
             cells.add((record.source_row, self.name_column))
             cells.add((record.source_row, self.number_column))
@@ -206,7 +225,7 @@ def group_section_rows(
     grouped: dict[tuple[str, str], MemberGroup] = {}
     for row in rows:
         key = (
-            normalized_text(row.category).casefold(),
+            normalized_text(row.category),
             normalized_text(row.member_name),
         )
         if key not in grouped:
@@ -219,12 +238,12 @@ def group_section_rows(
         grouped[key].rows.append(row)
 
     order_map = {
-        normalized_text(category).casefold(): index
+        normalized_text(category): index
         for index, category in enumerate(category_order)
     }
 
     def group_key(group: MemberGroup):
-        category_key = normalized_text(group.category).casefold()
+        category_key = normalized_text(group.category)
         return (
             order_map.get(category_key, len(order_map)),
             natural_sort_key(group.member_name),
@@ -234,7 +253,7 @@ def group_section_rows(
     ordered: list[MemberGroup] = []
     categories: dict[str, list[MemberGroup]] = {}
     for group in grouped.values():
-        categories.setdefault(normalized_text(group.category).casefold(), []).append(group)
+        categories.setdefault(normalized_text(group.category), []).append(group)
 
     encounter_order = {key: index for index, key in enumerate(categories)}
     category_keys = sorted(

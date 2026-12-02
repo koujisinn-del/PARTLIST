@@ -104,8 +104,14 @@ class GenerationInputGuardsTests(unittest.TestCase):
                 before = [entity.dxf.text for entity in adapter.modelspace.query("TEXT")]
                 placeholders = {
                     **{key: value for key, value in markers.items()},
-                    "creation_date_aliases": [alternate],
+                    "drawing_name_aliases": [alternate],
                 }
+                # Alias atomicity remains required for non-date fields. The
+                # creation field intentionally has no aliases in this version.
+                if alternate == "CREATE_ALIAS":
+                    placeholders["drawing_name_aliases"] = [alternate]
+                else:
+                    placeholders["drawing_name_aliases"] = []
                 with self.assertRaisesRegex(DrawingError, "候选定位文字|多处定位文字"):
                     adapter.apply_external_metadata("changed", DrawingMetadata("B", "2", "2026-10-27"), placeholders)
                 self.assertEqual([entity.dxf.text for entity in adapter.modelspace.query("TEXT")], before)
@@ -175,6 +181,11 @@ class GenerationInputGuardsTests(unittest.TestCase):
             output.mkdir()
             frame_copy = output / "S1.dxf"
             frame_copy.write_bytes(FRAME_DXF.read_bytes())
+            document = ezdxf.readfile(frame_copy)
+            for entity in document.modelspace().query("TEXT"):
+                if entity.dxf.text == "作成日":
+                    entity.dxf.text = "20YY/MM/DD"
+            document.saveas(frame_copy)
             original_hash = hashlib.sha256(frame_copy.read_bytes()).hexdigest()
             template = SiteTemplate.load(default_template_path()).with_frame_dwg(frame_copy)
             formats_to_check = [{"dxf"}]
@@ -196,18 +207,18 @@ class GenerationInputGuardsTests(unittest.TestCase):
     def test_noncolliding_multisheet_material_pdf_dxf_outputs_are_complete(self):
         template = SiteTemplate.load(default_template_path())
         template.data["material_symbols"] = {"enabled": True}
-        template.data["cad_output_scale"] = 100
+        template.data["cad_output_scale"] = 300
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             workbook = root / "safe.xlsx"
             write_xlsx(workbook, [("BeamA", one_sheet_rows("BCR295", "H-100")), ("BeamB", one_sheet_rows("SS400", "C-200"))])
             before = hashlib.sha256(workbook.read_bytes()).hexdigest()
             output = root / "safe-output"
-            result = generate_drawings(workbook, output, template, {"pdf", "dxf"}, cad_output_scale=100)
+            result = generate_drawings(workbook, output, template, {"pdf", "dxf"}, cad_output_scale=300)
             self.assertEqual({sheet.name for sheet in result.sheets}, {"BeamA", "BeamB"})
             report = json.loads(Path(result.report_path).read_text(encoding="utf-8"))
             self.assertEqual(len(report["pdf_pages"]), 2)
-            self.assertEqual(report["cad_output_scale"], 100)
+            self.assertEqual(report["cad_output_scale"], 300)
             self.assertEqual(set(report["material_symbols"]), {"BeamA", "BeamB"})
             for sheet, expected in zip(result.sheets, ("H-100", "C-200")):
                 dxf_path = Path(sheet.files["dxf"])

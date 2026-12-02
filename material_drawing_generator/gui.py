@@ -17,7 +17,8 @@ from .table_layout_policy import AUTO_TEXT_SHRINK_STEPS, validate_auto_text_shri
 from .i18n import translator
 from .models import PreviewCellStyle, PreviewSheet, WorkbookPreview
 from .models import normalized_text
-from .service import generate_drawings
+from .service import generate_drawings, existing_output_files
+from .output_opening import AUTO_OPEN_MODES, open_generated_files
 from .settings import UserSettings
 from .site_template_store import SiteTemplateStore
 from .template import SiteTemplate, default_template_path
@@ -419,9 +420,8 @@ class MaterialDrawingApp:
         self.pdf_var = tk.BooleanVar(value=self.settings.output_pdf)
         self.dxf_var = tk.BooleanVar(value=self.settings.output_dxf)
         self.dwg_var = tk.BooleanVar(value=self.settings.output_dwg)
-        self.material_symbols_var = tk.BooleanVar(
-            value=self.settings.material_symbols if material_symbols is None else material_symbols
-        )
+        self.auto_open_var = tk.StringVar(value="")
+        stored_auto_open = self.settings.auto_open
         self.status_var = tk.StringVar(value=self.tr("ready"))
 
         self.root.title(self.tr("app_title"))
@@ -429,6 +429,7 @@ class MaterialDrawingApp:
         self.root.minsize(920, 700)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_ui()
+        self.auto_open_var.set(self.tr("auto_open_" + (stored_auto_open if stored_auto_open in AUTO_OPEN_MODES else "none")))
         self.auto_text_shrink_var.set(self._auto_text_shrink_label(self._safe_auto_text_shrink_steps(stored_shrink_steps)))
         logger.info("软件启动：language=%s", self.language)
 
@@ -480,11 +481,6 @@ class MaterialDrawingApp:
         ttk.Checkbutton(settings_top, text="PDF", variable=self.pdf_var).pack(side="left", padx=(8, 6))
         ttk.Checkbutton(settings_top, text="DXF", variable=self.dxf_var).pack(side="left", padx=6)
         ttk.Checkbutton(settings_top, text="DWG", variable=self.dwg_var).pack(side="left", padx=6)
-        self.material_checkbox = ttk.Checkbutton(
-            settings_top, text=self.tr("use_material_symbols"), variable=self.material_symbols_var,
-            command=self._save_settings,
-        )
-        self.material_checkbox.pack(side="left", padx=(18, 6))
         ttk.Button(settings_top, text=self.tr("material_library"), command=self._show_material_library).pack(side="left", padx=6)
         settings_scale = ttk.Frame(settings)
         settings_scale.pack(fill="x", pady=(8, 0))
@@ -512,6 +508,16 @@ class MaterialDrawingApp:
         )
         self.auto_text_shrink_combo.pack(side="left")
         self.auto_text_shrink_combo.bind("<<ComboboxSelected>>", lambda _event: self._save_settings())
+        settings_open = ttk.Frame(settings)
+        settings_open.pack(fill="x", pady=(8, 0))
+        ttk.Label(settings_open, text=self.tr("auto_open")).pack(side="left", padx=(0, 8))
+        self.auto_open_combo = ttk.Combobox(
+            settings_open, textvariable=self.auto_open_var,
+            values=tuple(self.tr("auto_open_" + mode) for mode in AUTO_OPEN_MODES),
+            state="readonly", width=30,
+        )
+        self.auto_open_combo.pack(side="left")
+        self.auto_open_combo.bind("<<ComboboxSelected>>", lambda _event: self._save_settings())
 
         actions = ttk.Frame(main)
         actions.grid(row=7, column=0, columnspan=4, sticky="ew", pady=(2, 8))
@@ -566,7 +572,7 @@ class MaterialDrawingApp:
             default_template_path(self.language),
             copy.deepcopy(self._current_template_data),
         )
-        template.data.setdefault("material_symbols", {})["enabled"] = self.material_symbols_var.get()
+        template.data.setdefault("material_symbols", {})["enabled"] = True
         template.data["cad_output_scale"] = self._selected_cad_output_scale()
         template.data.setdefault("dynamic_table_layout", {})["auto_text_shrink_steps"] = self._selected_auto_text_shrink_steps()
         frame_path = self.frame_dwg_var.get().strip()
@@ -580,7 +586,8 @@ class MaterialDrawingApp:
             "output_pdf": self.pdf_var.get(),
             "output_dxf": self.dxf_var.get(),
             "output_dwg": self.dwg_var.get(),
-            "material_symbols": self.material_symbols_var.get(),
+            "material_symbols": True,
+            "auto_open": self._selected_auto_open(),
             "cad_output_scale": self._selected_cad_output_scale(),
             "auto_text_shrink_steps": self._selected_auto_text_shrink_steps(),
         }
@@ -593,6 +600,9 @@ class MaterialDrawingApp:
             return validate_cad_output_scale(value)
         except (TypeError, ValueError):
             return DEFAULT_CAD_OUTPUT_SCALE
+
+    def _selected_auto_open(self) -> str:
+        return next((mode for mode in AUTO_OPEN_MODES if self.auto_open_var.get() == self.tr("auto_open_" + mode)), "none")
 
     def _selected_cad_output_scale(self) -> int:
         value = self.cad_output_scale_var.get().strip()
@@ -650,7 +660,8 @@ class MaterialDrawingApp:
         self.pdf_var.set(bool(ui.get("output_pdf", True)))
         self.dxf_var.set(bool(ui.get("output_dxf", True)))
         self.dwg_var.set(bool(ui.get("output_dwg", True)))
-        self.material_symbols_var.set(bool(ui.get("material_symbols", self._current_template_data.get("material_symbols", {}).get("enabled", False))))
+        auto_open = ui.get("auto_open", "none")
+        self.auto_open_var.set(self.tr("auto_open_" + (auto_open if auto_open in AUTO_OPEN_MODES else "none")))
         stored_scale = ui.get(
             "cad_output_scale",
             self._current_template_data.get("cad_output_scale", self.settings.cad_output_scale),
@@ -928,6 +939,7 @@ class MaterialDrawingApp:
             descending = self.sort_var.get() == self.tr("descending")
             cad_output_scale = self._selected_cad_output_scale()
             auto_text_shrink_steps = self._selected_auto_text_shrink_steps()
+            auto_open = self._selected_auto_open()
         except Exception as exc:
             self._operation_failed(exc)
             return
@@ -937,6 +949,7 @@ class MaterialDrawingApp:
         def operation():
             workbook = read_workbook(excel_path, template, descending=descending)
             plans = [(sheet.name, sheet.categories) for sheet in workbook.sheets]
+            existing = existing_output_files(excel_path, output_path, template, formats, workbook)
             return {
                 "kind": "generation_confirmation",
                 "plans": plans,
@@ -947,6 +960,8 @@ class MaterialDrawingApp:
                 "descending": descending,
                 "cad_output_scale": cad_output_scale,
                 "auto_text_shrink_steps": auto_text_shrink_steps,
+                "existing_outputs": existing,
+                "auto_open": auto_open,
             }
 
         self._run_thread(operation)
@@ -970,6 +985,14 @@ class MaterialDrawingApp:
         if not confirmed:
             self.status_var.set(self.tr("generation_cancelled"))
             return
+        existing = request["existing_outputs"]
+        if existing and not messagebox.askyesno(
+            self.tr("overwrite_title"),
+            self.tr("overwrite_message", files="\n".join(str(path) for path in existing)),
+            parent=self.root,
+        ):
+            self.status_var.set(self.tr("generation_cancelled"))
+            return
         self.status_var.set(self.tr("generating"))
 
         def operation():
@@ -981,6 +1004,7 @@ class MaterialDrawingApp:
                 descending=request["descending"],
                 cad_output_scale=request["cad_output_scale"],
                 auto_text_shrink_steps=request["auto_text_shrink_steps"],
+                overwrite_paths=set(existing),
             )
             message = self.tr(
                 "generated",
@@ -994,7 +1018,7 @@ class MaterialDrawingApp:
             ]
             if reduced:
                 message += "\n" + self.tr("generated_with_text_shrink", details="、".join(reduced))
-            return {"kind": "generate", "result": result, "message": message}
+            return {"kind": "generate", "result": result, "message": message, "auto_open": request["auto_open"]}
 
         self._run_thread(operation)
 
@@ -1008,13 +1032,17 @@ class MaterialDrawingApp:
             self.preview.set_workbook(result["preview"], self.settings.preview_sheet)
         elif result.get("kind") == "generate":
             messagebox.showinfo(self.tr("success_title"), result["message"])
+            failures = open_generated_files(result["result"], result.get("auto_open", "none"))
+            if failures:
+                logger.warning("输出成功但自动打开失败：%s", failures)
+                messagebox.showwarning(self.tr("success_title"), self.tr("auto_open_failed", details="\n".join(failures)), parent=self.root)
 
     def _operation_failed(self, error: Exception):
         self._set_busy(False)
         self.status_var.set(self.tr("failed"))
         message = str(error)
         if self.language == "ja":
-            message = "処理を完了できませんでした。入力データ・テンプレート・出力先をご確認ください。\n詳細はログフォルダーの記録をご確認ください。"
+            message = "処理を完了できませんでした。入力データ・テンプレート・出力先をご確認ください。\n詳細はログフォルダーの記録をご確認ください。\n\n" + str(error)
         messagebox.showerror(self.tr("error_title"), message)
 
     def _open_logs(self):
@@ -1032,7 +1060,8 @@ class MaterialDrawingApp:
             output_dxf=self.dxf_var.get(),
             output_dwg=self.dwg_var.get(),
             preview_sheet=self.preview.selected_sheet_name(),
-            material_symbols=self.material_symbols_var.get(),
+            material_symbols=True,
+            auto_open=self._selected_auto_open(),
             cad_output_scale=self._safe_cad_output_scale(self.cad_output_scale_var.get()),
             auto_text_shrink_steps=self._selected_auto_text_shrink_steps(),
         )

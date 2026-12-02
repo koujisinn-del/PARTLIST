@@ -8,12 +8,12 @@ from ezdxf import bbox, units
 from ezdxf.math import Matrix44
 
 
-CAD_OUTPUT_SCALES = (100, 150, 200)
+CAD_OUTPUT_SCALES = (150, 200, 250, 300)
 DEFAULT_CAD_OUTPUT_SCALE = 150
 
 
 def validate_cad_output_scale(value: object) -> int:
-    """Accept only the three supported integer CAD output multipliers."""
+    """Accept only the supported integer CAD output multipliers."""
     if type(value) is not int or value not in CAD_OUTPUT_SCALES:
         choices = ", ".join(str(item) for item in CAD_OUTPUT_SCALES)
         raise ValueError(f"CAD 输出倍率必须是 {choices} 之一（整数）。")

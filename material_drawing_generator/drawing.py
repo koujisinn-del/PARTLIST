@@ -86,16 +86,10 @@ def _format_drawing_date(value: Any) -> str:
 
 
 def _cjk_font_filename() -> str:
-    candidates = (
-        # Noto Sans SC covers both enclosed Latin marks (for example 🄱) and
-        # the simplified/traditional Han characters in both language modes.
-        # Yu Gothic is the next choice on Japanese Windows; YaHei lacks 🄱.
-        Path("C:/Windows/Fonts/NotoSansSC-VF.ttf"),
-        Path("C:/Windows/Fonts/YuGothM.ttc"),
-        Path("C:/Windows/Fonts/msyh.ttc"),
-        Path("C:/Windows/Fonts/meiryo.ttc"),
-    )
-    return next((path.name for path in candidates if path.exists()), "meiryo.ttc")
+    path = Path("C:/Windows/Fonts/YuGothL.ttc")
+    if not path.is_file():
+        raise DrawingError(f"找不到指定字体：{path}。请在公司电脑安装 Yu Gothic Light 后重试。")
+    return path.name
 
 
 def _text_size_cap(
@@ -126,31 +120,14 @@ def _second_smallest(values: list[float], default: float) -> float:
 class PdfAdapter:
     def __init__(self, output_path: Path, width_mm: float, height_mm: float):
         from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.cidfonts import UnicodeCIDFont
-        from reportlab.pdfbase.ttfonts import TTFont
         from reportlab.pdfgen import canvas
         from reportlab.lib.units import mm
 
         self.mm = mm
         self.pdfmetrics = pdfmetrics
         self.output_path = output_path
-        self.font_name = "HeiseiKakuGo-W5"
-        font_candidates = [
-            ("MicrosoftYaHei", Path("C:/Windows/Fonts/msyh.ttc")),
-            ("Meiryo", Path("C:/Windows/Fonts/meiryo.ttc")),
-            ("YuGothic", Path("C:/Windows/Fonts/YuGothM.ttc")),
-        ]
-        for font_name, font_path in font_candidates:
-            if not font_path.exists():
-                continue
-            try:
-                pdfmetrics.registerFont(TTFont(font_name, str(font_path), subfontIndex=0))
-                self.font_name = font_name
-                break
-            except Exception:
-                continue
-        else:
-            pdfmetrics.registerFont(UnicodeCIDFont(self.font_name))
+        from .text_pdf import pdf_font
+        self.font_name, _font, _, _, _ = pdf_font(_cjk_font_filename())
         self.canvas = canvas.Canvas(
             str(output_path),
             pagesize=(width_mm * mm, height_mm * mm),
@@ -308,15 +285,58 @@ def _normalize_external_frame(document, width_mm: float, height_mm: float) -> bo
 
 def _apply_pdf_font_to_styles(document, font_filename: str) -> None:
     """Local rendering fallback, for a PDF-only document copy, never CAD output."""
-    family = {
-        "notosanssc-vf.ttf": "Noto Sans SC", "msyh.ttc": "Microsoft YaHei",
-        "meiryo.ttc": "Meiryo", "yugothm.ttc": "Yu Gothic",
-    }.get(font_filename.lower(), "")
+    family = {"yugothl.ttc": "Yu Gothic Light"}.get(font_filename.lower(), "")
     for style in document.styles:
         style.dxf.font = font_filename
         style.dxf.bigfont = ""
         if family:
             style.set_extended_font_data(family, italic=False, bold=False)
+
+
+def _normalize_mtext_fonts(document) -> None:
+    """Normalize only inline font controls, keeping all visible MText intact."""
+    from ezdxf.tools.text import plain_mtext
+
+    def normalize(value: str) -> str:
+        result: list[str] = []
+        index = 0
+        while index < len(value):
+            if value[index] != "\\":
+                result.append(value[index])
+                index += 1
+                continue
+            if value[index:index + 2] == "\\\\":
+                result.append("\\\\")
+                index += 2
+                continue
+            if index + 1 < len(value) and value[index + 1] in "fF":
+                terminator = value.find(";", index + 2)
+                if terminator < 0:
+                    raise DrawingError("图框 MTEXT 字体控制码不完整，已停止输出；原始文字未修改。")
+                parameters = value[index + 2:terminator].split("|")
+                if not parameters[0].strip():
+                    raise DrawingError("图框 MTEXT 字体名称为空，已停止输出；原始文字未修改。")
+                other_parameters = [
+                    parameter for parameter in parameters[1:]
+                    if not re.fullmatch(r"[bBiI][+-]?\d+", parameter)
+                ]
+                token_parameters = ["Yu Gothic Light", "b0", "i0", *other_parameters]
+                result.append("\\f" + "|".join(token_parameters) + ";")
+                index = terminator + 1
+                continue
+            result.append(value[index])
+            index += 1
+        return "".join(result)
+
+    for entity in document.entitydb.values():
+        if not entity.is_alive or entity.dxftype() != "MTEXT":
+            continue
+        original = str(entity.text)
+        normalized = normalize(original)
+        if normalized != original and plain_mtext(original) != plain_mtext(normalized):
+            raise DrawingError("规范化图框 MTEXT 字体时会改变可见文字，已停止输出；原始文字未修改。")
+        if normalized != original:
+            entity.text = normalized
 
 
 class CadAdapter:
@@ -344,6 +364,7 @@ class CadAdapter:
         else:
             self.doc = self.ezdxf.new("R2000", setup=False)
         _repair_broken_material_dictionary(self.doc)
+        _normalize_mtext_fonts(self.doc)
         if base_dxf_path is not None:
             _normalize_external_frame(self.doc, width_mm, height_mm)
         # R2007 DXF stores text as UTF-8.  This preserves Chinese/Japanese text
@@ -370,21 +391,21 @@ class CadAdapter:
         if self.text_style not in self.doc.styles:
             self.doc.styles.add(self.text_style, font=_cjk_font_filename())
         style = self.doc.styles.get(self.text_style)
-        # Reference the actual installed file used for measurements, not a
-        # synthetic face-name filename which may trigger viewer substitution.
-        # Keep the existing frame styles, bigfonts and ACAD font metadata intact.
-        style.dxf.font = _cjk_font_filename()
+        # The frame and generated text share one explicit face so measurements,
+        # CAD metadata, and the embedded PDF use the same font.
+        font_filename = _cjk_font_filename()
+        for style in self.doc.styles:
+            style.dxf.font = font_filename
+            style.dxf.bigfont = ""
+            style.set_extended_font_data("Yu Gothic Light", italic=False, bold=False)
+            style.set_xdata("ACAD", [(1000, "Yu Gothic Light"), (1071, 0)])
+        style = self.doc.styles.get(self.text_style)
         style.dxf.bigfont = ""
         style.dxf.height = 0
         style.dxf.width = 1
         style.dxf.flags = 0
         style.dxf.oblique = 0
         style.dxf.generation_flags = 0
-        family = {
-            "notosanssc-vf.ttf": "Noto Sans SC", "msyh.ttc": "Microsoft YaHei",
-            "yugothm.ttc": "Yu Gothic", "meiryo.ttc": "Meiryo",
-        }[style.dxf.font.lower()]
-        style.set_xdata("ACAD", [(1000, family), (1071, 0)])
 
     def line(self, x1, y1, x2, y2, layer, width=0.25):
         from ezdxf.lldxf.const import VALID_DXF_LINEWEIGHTS
@@ -465,6 +486,31 @@ class CadAdapter:
                 offset = Vec3((x1 + x2) / 2, (y1 + y2) / 2, 0) - bounds.center
                 entity.dxf.insert += offset
                 entity.dxf.align_point += offset
+        if entity.dxf.halign or entity.dxf.valign:
+            from ezdxf.entities import get_font_name
+            from ezdxf.fonts import fonts
+            from ezdxf.tools.text import TextLine, plain_text, unified_alignment
+
+            font = fonts.make_font(get_font_name(entity), entity.dxf.height, entity.dxf.width)
+            line = TextLine(plain_text(entity.dxf.text), font)
+            halign, valign = unified_alignment(entity)
+            flags = entity.dxf.text_generation_flag
+            entity.dxf.insert = line.baseline_vertices(
+                entity.dxf.align_point,
+                halign,
+                valign,
+                math.radians(entity.dxf.rotation),
+                (-1 if flags & 2 else 1, -1 if flags & 4 else 1),
+            )[0]
+            entity.dxf.halign = entity.dxf.valign = 0
+            entity.dxf.discard("align_point")
+        if getattr(self, "center_position_ink", False):
+            from ezdxf import bbox
+            from ezdxf.math import Vec3
+            bounds = bbox.extents([entity])
+            if bounds.has_data:
+                offset = Vec3((x1 + x2) / 2, (y1 + y2) / 2, 0) - bounds.center
+                entity.dxf.insert += offset
         if strict:
             from ezdxf import bbox
             bounds = bbox.extents([entity])
@@ -526,14 +572,16 @@ class CadAdapter:
             "drawing_name": ("图名", "図面名称"),
             "drawing_number": ("图号", "図面番号"),
             "version": ("版本", "R-X"),
-            "creation_date": ("作成日", "20xx/xx/xx"),
-            "revision_date": ("更新履历", "20XX/XX/XX"),
+            "creation_date": ("作成日", "20YY/MM/DD"),
+            "revision_date": ("更新履歴", "20XX/XX/XX"),
         }
         anchors: dict[str, Any] = {}
         missing: list[str] = []
         for key, (label, default_marker) in markers.items():
             marker = str(placeholders.get(key, default_marker))
-            candidates = [marker, *placeholders.get(f"{key}_aliases", [])]
+            candidates = [marker]
+            if key != "creation_date":
+                candidates.extend(placeholders.get(f"{key}_aliases", []))
             matches: dict[str, Any] = {}
             for candidate in candidates:
                 entity = self._text_placeholder(str(candidate))
@@ -783,7 +831,7 @@ def _draw_fixed_frame(
             inner_top - 4,
             width - margin,
             inner_top,
-            template.label("revision_history", "更新履历"),
+            template.label("revision_history", "更新履歴"),
             "REVISION",
             1.8,
             1.2,
@@ -860,10 +908,10 @@ def _draw_table(
         x,
         top + 1.0,
         x + total_width,
-        top + 1.0 + header_height,
+        top + 1.0 + float(table.get("title_height", 5.0)),
         str(table["title"]),
         "TEXT",
-        table_font_size,
+        table_font_size * 1.5,
         0.65,
         "left",
     )
@@ -925,6 +973,7 @@ def _draw_table(
                     "TEXT",
                     table_font_size,
                     0.65,
+                    "left" if column["field"] == "section" else "center",
                 )
                 adapter.center_position_ink = False
             if row_index < len(group.rows) - 1:
@@ -1043,6 +1092,9 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
     available = right - left - gap * (len(tables) - 1)
     preferred_size = float(layout.get("fixed_text_height", 1.0))
     fixed_unit = float(layout.get("fixed_row_height", 2.5))
+    title_height = max(5.0, preferred_size * 1.5 / 0.55 + 0.6)
+    if layout_top + 1.0 + title_height > float(template.paper["height"]) - float(template.paper.get("inner_margin", 0.0)) + 1e-8:
+        raise TableFitError("表格标题预留空间将超出图纸范围，请调整模板表格顶部位置。")
     if not math.isfinite(fixed_unit) or fixed_unit <= 0 or preferred_size > (fixed_unit - 0.6) * 0.75:
         raise DrawingError("固定行高不足以容纳统一字号和留白，请调整整体参数。")
     if not math.isfinite(preferred_size) or preferred_size <= 0:
@@ -1074,6 +1126,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
             if not any(c["field"] == "section" for c in table["columns"]):
                 raise DrawingError(f"{table['title']} 缺少断面列，不能插入材质记号。")
         table["row_height"] = table["header_height"] = table["min_row_height"] = fixed_unit
+        table["title_height"] = title_height
         table["header_height"] = fixed_unit
         table["row_height"] = fixed_unit
         size = preferred_size
@@ -1181,6 +1234,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
             for column, width in zip(table["columns"], table_minimums):
                 column["width"] = width
             table["top"] = layout_top
+            table["title_height"] = title_height
             table["header_height"] = fixed_unit
             table["row_height"] = fixed_unit
             table["min_row_height"] = fixed_unit

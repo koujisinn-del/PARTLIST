@@ -46,7 +46,8 @@ class SiteTemplateStore:
                 "output_pdf": True,
                 "output_dxf": True,
                 "output_dwg": True,
-                "material_symbols": False,
+                "material_symbols": True,
+                "auto_open": "none",
             },
             "updated_at": "built-in",
         }

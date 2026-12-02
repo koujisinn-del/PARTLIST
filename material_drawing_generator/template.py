@@ -37,6 +37,10 @@ class SiteTemplate:
         if not self.data["tables"]:
             raise TemplateError("现场模板至少需要一个表格区域。")
         for table in self.data["tables"]:
+            if self.canonical_category(str(table.get("category", ""))) == "小梁":
+                columns = table.setdefault("columns", [])
+                if not any(column.get("field") == "remarks" for column in columns):
+                    columns.append({"field": "remarks", "label": "備考", "width": 22.0})
             widths = [float(column["width"]) for column in table.get("columns", [])]
             if not widths or any(width <= 0 for width in widths):
                 raise TemplateError(f"表格 {table.get('id', '?')} 的列宽设置无效。")
@@ -116,14 +120,17 @@ class SiteTemplate:
             "drawing_number": "図面番号",
             "version": "R-X",
             "version_aliases": ["R-"],
-            "creation_date": "20xx/xx/xx",
-            "creation_date_aliases": ["作成日"],
+            "creation_date": "20YY/MM/DD",
             "revision_date": "20XX/XX/XX",
             "revision_date_aliases": ["日付", "提出日付"],
             "revision_spacing": 5.0,
         }
         configured = self.data.get("frame_placeholders", {})
-        return {**defaults, **configured} if isinstance(configured, dict) else defaults
+        result = {**defaults, **configured} if isinstance(configured, dict) else defaults
+        if result.get("creation_date") in {"20xx/xx/xx", "作成日"}:
+            result["creation_date"] = "20YY/MM/DD"
+        result.pop("creation_date_aliases", None)
+        return result
 
     @property
     def frame_dwg(self) -> str:
@@ -148,12 +155,12 @@ class SiteTemplate:
         return SiteTemplate(self.path, copied)
 
     def canonical_category(self, value: str) -> str:
-        normalized = normalized_text(value).casefold()
+        normalized = normalized_text(value)
         aliases: dict[str, list[str]] = self.data.get("category_aliases", {})
         for canonical in self.category_order:
             candidates = [canonical, *aliases.get(canonical, [])]
             if normalized in {
-                normalized_text(candidate).casefold() for candidate in candidates
+                normalized_text(candidate) for candidate in candidates
             }:
                 return canonical
         return normalized_text(value)
@@ -171,7 +178,7 @@ class SiteTemplate:
         seen: set[str] = set()
         for category in categories:
             canonical = self.canonical_category(category)
-            key = normalized_text(canonical).casefold()
+            key = normalized_text(canonical)
             if key and key not in seen:
                 seen.add(key)
                 canonical_categories.append(canonical)

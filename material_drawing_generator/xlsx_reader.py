@@ -362,7 +362,7 @@ def _sheet_catalog(
 
 
 def _normalized_candidates(values: list[str]) -> set[str]:
-    return {normalized_text(value).casefold() for value in values if normalized_text(value)}
+    return {normalized_text(value) for value in values if normalized_text(value)}
 
 
 def _parse_drawing_list(
@@ -380,11 +380,11 @@ def _parse_drawing_list(
     header_values: dict[int, Any] = {}
     for row_number, values in rows[:40]:
         found_name = next(
-            (column for column, value in values.items() if normalized_text(value).casefold() in name_headers),
+            (column for column, value in values.items() if normalized_text(value) in name_headers),
             None,
         )
         found_number = next(
-            (column for column, value in values.items() if normalized_text(value).casefold() in number_headers),
+            (column for column, value in values.items() if normalized_text(value) in number_headers),
             None,
         )
         if found_name is not None and found_number is not None:
@@ -475,7 +475,7 @@ def _parse_drawing_list(
 
 def _normalized_header_map(headers: dict[str, list[str]]) -> dict[str, set[str]]:
     return {
-        field: {normalized_text(alias).casefold() for alias in aliases}
+        field: {normalized_text(alias) for alias in aliases}
         for field, aliases in headers.items()
     }
 
@@ -490,13 +490,13 @@ def _detect_header_row(
     for row_number, values in rows[:30]:
         found: dict[str, int] = {}
         for column, value in values.items():
-            normalized = normalized_text(value).casefold()
+            normalized = normalized_text(value)
             for field, aliases in headers.items():
                 if normalized and normalized in aliases and field not in found:
                     found[field] = column
             for rule in compound_headers or []:
                 aliases = {
-                    normalized_text(alias).casefold()
+                    normalized_text(alias)
                     for alias in rule.get("aliases", [])
                     if normalized_text(alias)
                 }
@@ -690,7 +690,7 @@ def read_workbook(
                 date_styles,
                 date_1904,
             )
-            if normalized_text(sheet_name).casefold() in drawing_list_names:
+            if normalized_text(sheet_name) in drawing_list_names:
                 drawing_list = _parse_drawing_list(
                     sheet_name,
                     worksheet_path,
@@ -762,7 +762,7 @@ def read_workbook_preview(
                 default_row_height=default_row_height,
                 cell_styles=cell_styles,
             )
-            if normalized_text(sheet_name).casefold() in drawing_list_names:
+            if normalized_text(sheet_name) in drawing_list_names:
                 try:
                     drawing_list = _parse_drawing_list(
                         sheet_name,

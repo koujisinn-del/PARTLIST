@@ -23,7 +23,7 @@ from material_drawing_generator.drawing import (
     safe_filename,
 )
 from material_drawing_generator.excel_marker import apply_submission_highlighting
-from material_drawing_generator.models import SectionRow, SheetData, group_section_rows
+from material_drawing_generator.models import DrawingRecord, SectionRow, SheetData, group_section_rows
 from material_drawing_generator.site_template_store import SiteTemplateStore
 from material_drawing_generator.template import SiteTemplate, default_template_path
 from material_drawing_generator.xlsx_reader import read_workbook, read_workbook_preview
@@ -51,6 +51,33 @@ def drawing_list_template() -> SiteTemplate:
 
 
 class GroupingTests(unittest.TestCase):
+    def test_drawing_record_earliest_date_is_chronological_and_strict(self):
+        record = DrawingRecord(2, "2F", "A-2", [
+            ("2", "2026/03/01", 4), ("0", "2025-11-30", 3), ("1", "2026.01.15", 4),
+        ])
+        self.assertEqual(record.earliest_date, "2025-11-30")
+        for bad_date in ("2025/02/29", "2025/13/01", "2025-2"):
+            with self.subTest(date=bad_date):
+                invalid = DrawingRecord(2, "2F", "A-2", [("0", bad_date, 3)])
+                with self.assertRaisesRegex(ValueError, "版本日期无效"):
+                    _ = invalid.earliest_date
+
+    def test_categories_keep_case_and_only_template_aliases_match(self):
+        data = copy.deepcopy(SiteTemplate.load(default_template_path()).data)
+        data["category_order"] = ["Beam"]
+        data["category_aliases"] = {"Beam": ["beam"]}
+        data["tables"][0]["category"] = "Beam"
+        template = SiteTemplate(default_template_path(), data)
+        self.assertEqual(template.canonical_category("beam"), "Beam")
+        self.assertEqual(template.canonical_category("BEAM"), "BEAM")
+        rows = [
+            SectionRow(2, "G1", "Beam", section="H-100"),
+            SectionRow(3, "G2", "beam", section="H-100"),
+        ]
+        sheet = SheetData("2F", 1, rows, group_section_rows(rows, ["Beam"]))
+        self.assertEqual(len(sheet.groups_for_category("Beam")), 1)
+        self.assertEqual(len(sheet.groups_for_category("beam")), 1)
+
     def test_variable_group_sizes_and_source_order(self):
         rows = [
             SectionRow(2, "G2", "大梁", position="端部"),
@@ -174,7 +201,7 @@ class GroupingTests(unittest.TestCase):
             modelspace.add_text("図面名称", dxfattribs={"insert": (350, 16)})
             modelspace.add_text("図面番号", dxfattribs={"insert": (392, 25)})
             modelspace.add_text("R-X", dxfattribs={"insert": (346, 9)})
-            modelspace.add_text("20xx/xx/xx", dxfattribs={"insert": (362, 12)})
+            modelspace.add_text("20YY/MM/DD", dxfattribs={"insert": (362, 12)})
             modelspace.add_text("20XX/XX/XX", dxfattribs={"insert": (408, 9)})
             metadata = DrawingMetadata(
                 drawing_number="F-2",
@@ -219,7 +246,7 @@ class GroupingTests(unittest.TestCase):
                 "M5FL　部材リスト": (351.25, 15.1),
                 "図面番号": (392.18, 25.3),
                 "R-": (346.33, 9.46),
-                "20xx/xx/xx": (362.36, 11.86),
+                "20YY/MM/DD": (362.36, 11.86),
                 "20XX/XX/XX": (407.69, 9.11),
             }
             for text, point in original.items():
@@ -247,11 +274,11 @@ class GroupingTests(unittest.TestCase):
     def test_missing_external_marker_stops_before_any_metadata_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             adapter = CadAdapter(Path(directory) / "missing.dxf", 420.0, 297.0)
-            for text in ("図面名称", "図面番号", "R-X", "20xx/xx/xx"):
+            for text in ("図面名称", "図面番号", "R-X", "20YY/MM/DD"):
                 adapter.modelspace.add_text(text)
             before = [entity.dxf.text for entity in adapter.modelspace.query("TEXT")]
             template = SiteTemplate.load(default_template_path()).with_frame_dwg("unknown.dwg")
-            with self.assertRaisesRegex(DrawingError, "更新履历"):
+            with self.assertRaisesRegex(DrawingError, "更新履歴"):
                 draw_sheet(
                     adapter, SheetData("3Fリスト", 1, [], []), template,
                     DrawingMetadata("F-6", "13", "26.02.18", ["26.02.18"]),
@@ -262,14 +289,51 @@ class GroupingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             adapter = CadAdapter(Path(directory) / "markers.dxf", 420.0, 297.0)
             title = adapter.modelspace.add_text(" 図面　名称 ")
-            creation = adapter.modelspace.add_text("20xx/xx/xx")
+            creation = adapter.modelspace.add_text("20YY/MM/DD")
             history = adapter.modelspace.add_text("20XX/XX/XX")
             self.assertIs(adapter._text_placeholder("図面名称"), title)
-            self.assertIs(adapter._text_placeholder("20xx/xx/xx"), creation)
+            self.assertIs(adapter._text_placeholder("20YY/MM/DD"), creation)
             self.assertIs(adapter._text_placeholder("20XX/XX/XX"), history)
             adapter.modelspace.add_text("図面名称")
             with self.assertRaisesRegex(DrawingError, "多处"):
                 adapter._text_placeholder("図面名称")
+
+    def test_inline_mtext_fonts_normalize_without_changing_visible_text(self):
+        ezdxf = _load_ezdxf()
+        from ezdxf.tools.text import plain_mtext
+        from material_drawing_generator.text_pdf import TextPdfBook
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frame = root / "inline-font.dxf"
+            document = ezdxf.new("R2007")
+            source_texts = [
+                r"{Nested {\fArial|b1|i1|c1252|p34;MiXeD}}",
+                r"Already {\fYu Gothic Light|b0|i0;Light}",
+                r"Literal \\fArial|b1|i1;KeepCase",
+                r"Upper {\FArial|b1|i1;UPPER}",
+            ]
+            for text in source_texts:
+                document.modelspace().add_mtext(text, dxfattribs={"insert": (20, 20)})
+            document.saveas(frame)
+            original_bytes = frame.read_bytes()
+            original = list(ezdxf.readfile(frame).modelspace().query("MTEXT"))
+            adapter = CadAdapter(root / "output.dxf", 420, 297, frame)
+            normalized = list(adapter.doc.modelspace().query("MTEXT"))
+            self.assertEqual(len(normalized), 4)
+            self.assertIn(r"\fYu Gothic Light|b0|i0|c1252|p34;", normalized[0].dxf.text)
+            self.assertIn(r"\fYu Gothic Light|b0|i0;", normalized[1].dxf.text)
+            self.assertEqual(normalized[2].dxf.text, original[2].dxf.text)
+            self.assertIn(r"\fYu Gothic Light|b0|i0;", normalized[3].dxf.text)
+            for before, after in zip(original, normalized):
+                self.assertEqual(plain_mtext(before.text), plain_mtext(after.text))
+            adapter.save()
+            reread = ezdxf.readfile(root / "output.dxf")
+            self.assertEqual(len(reread.modelspace().query("MTEXT")), 4)
+            book = TextPdfBook(root / "inline-font.pdf", 420, 297)
+            book.add_cad_page(adapter.doc, "INLINE-FONT")
+            book.save()
+            self.assertGreater((root / "inline-font.pdf").stat().st_size, 1000)
+            self.assertEqual(frame.read_bytes(), original_bytes)
 
     def test_cad_text_is_shrunk_inside_narrow_cell(self):
         from ezdxf import bbox
@@ -293,7 +357,7 @@ class GroupingTests(unittest.TestCase):
             self.assertLessEqual(bounds.extmax.x - bounds.extmin.x, 4.8 + 1e-6)
             self.assertLessEqual(bounds.extmax.y - bounds.extmin.y, 3.4 + 1e-6)
 
-    def test_table_title_header_and_content_share_one_font_size(self):
+    def test_table_title_is_larger_and_reserved_above_header_and_content(self):
         template = SiteTemplate.load(default_template_path())
         rows = [SectionRow(2, "G1", "大梁", position="中央", section="H-500")]
         sheet = SheetData(
@@ -332,10 +396,10 @@ class GroupingTests(unittest.TestCase):
 
         adapter = CaptureAdapter()
         draw_sheet(adapter, sheet, template, DrawingMetadata())
-        table_values = {"大梁部材リスト", "部件", "部位", "断面", "G1", "中央", "H-500"}
-        sizes = [size for value, size in adapter.texts if value in table_values]
-        self.assertGreaterEqual(len(sizes), 7)
-        self.assertEqual(len(set(sizes)), 1)
+        title = next(size for value, size in adapter.texts if value == "大梁部材リスト")
+        body_sizes = [size for value, size in adapter.texts if value in {"部件", "部位", "断面", "G1", "中央", "H-500"}]
+        self.assertGreaterEqual(len(body_sizes), 6)
+        self.assertTrue(all(abs(title - size * 1.5) < 1e-8 for size in body_sizes))
 
     def test_unknown_categories_create_dynamic_table_areas(self):
         template = SiteTemplate.load(default_template_path())
@@ -375,6 +439,20 @@ class GroupingTests(unittest.TestCase):
 
 
 class SiteTemplateStoreTests(unittest.TestCase):
+    def test_old_creation_markers_are_migrated_and_saved_small_beam_tables_gain_remarks(self):
+        base = SiteTemplate.load(default_template_path())
+        for legacy_marker in ("20xx/xx/xx", "作成日"):
+            data = copy.deepcopy(base.data)
+            data["frame_placeholders"]["creation_date"] = legacy_marker
+            data["frame_placeholders"]["creation_date_aliases"] = ["作成日"]
+            data["tables"][1]["columns"] = [
+                column for column in data["tables"][1]["columns"] if column["field"] != "remarks"
+            ]
+            migrated = SiteTemplate(base.path, data)
+            self.assertEqual(migrated.frame_placeholders["creation_date"], "20YY/MM/DD")
+            self.assertNotIn("creation_date_aliases", migrated.frame_placeholders)
+            self.assertIn("remarks", {column["field"] for column in migrated.tables[1]["columns"]})
+
     def test_named_template_save_and_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "site_templates.json"

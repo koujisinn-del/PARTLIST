@@ -22,7 +22,8 @@ class UserSettings:
     output_dxf: bool = True
     output_dwg: bool = field(default_factory=dwg_tools_available)
     preview_sheet: str = ""
-    material_symbols: bool = False
+    material_symbols: bool = True
+    auto_open: str = "none"
     cad_output_scale: int = DEFAULT_CAD_OUTPUT_SCALE
     auto_text_shrink_steps: int = 0
 

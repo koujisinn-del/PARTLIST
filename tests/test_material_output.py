@@ -21,9 +21,20 @@ from material_drawing_generator.xlsx_reader import ExcelReadError
 from material_drawing_generator.text_pdf import TextPdfBook
 
 SAFE_FRAME_DWG = Path(__file__).resolve().parents[1] / "docs" / "frame_template_example" / "frame_template_example_150x.dwg"
+SAFE_FRAME_DXF = SAFE_FRAME_DWG.with_suffix(".dxf")
 
 
 class MaterialOutputTests(unittest.TestCase):
+    @staticmethod
+    def current_marker_frame(path: Path) -> Path:
+        document = ezdxf.readfile(SAFE_FRAME_DXF)
+        matches = [entity for entity in document.modelspace().query("TEXT") if entity.dxf.text == "作成日"]
+        if len(matches) != 1:
+            raise AssertionError("expected source example frame to contain one legacy creation label")
+        matches[0].dxf.text = "20YY/MM/DD"
+        document.saveas(path)
+        return path
+
     def template(self):
         template = SiteTemplate.load(default_template_path())
         template.data["material_symbols"] = {"enabled": True}
@@ -76,6 +87,21 @@ class MaterialOutputTests(unittest.TestCase):
         for material in ("", "NOT_A_GRADE"):
             with self.subTest(material=material), self.assertRaisesRegex(ValueError, "材质试验 第 88 行"):
                 self.data([SectionRow(88, "G1", "大梁", section="H-100", material=material)])
+
+    def test_header_alias_matching_is_case_sensitive(self):
+        template = self.template()
+        template.data["headers"] = {
+            "member_name": ["Member"], "category": ["Category"], "section": ["Section"],
+        }
+        rows = [
+            (1, {0: "member", 1: "category", 2: "section"}),
+            (2, {0: "g1", 1: "大梁", 2: "H-100"}),
+        ]
+        with self.assertRaisesRegex(ExcelReadError, "必要表头"):
+            _read_sheet("2F", rows, template, False)
+        rows[0] = (1, {0: "Member", 1: "Category", 2: "Section"})
+        sheet = _read_sheet("2F", rows, template, False)
+        self.assertEqual(sheet.source_rows[0].member_name, "g1")
 
     def test_mixed_bh_cannot_silently_use_common_material(self):
         rows = [(1, {0: "部件名称", 1: "种类", 2: "断面", 3: "材质", 4: "Web材质"}),
@@ -227,6 +253,7 @@ class MaterialOutputTests(unittest.TestCase):
     def test_service_publication_and_unknown_grade_stops_before_excel_marking(self):
         from material_drawing_generator.service import generate_drawings
         sheet, _ = self.data()
+        sheet.name = "MaterialTest"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch("material_drawing_generator.service.read_workbook", return_value=WorkbookData("synthetic.xlsx", [sheet])):
@@ -288,7 +315,6 @@ class MaterialOutputTests(unittest.TestCase):
 
     @unittest.skipUnless((_converter_root() / "dwgwrite.exe").exists() and SAFE_FRAME_DWG.exists(), "DWG frame unavailable")
     def test_material_symbol_with_frame_roundtrips_to_dwg(self):
-        frame = SAFE_FRAME_DWG
         sheet, plan = self.data([
             SectionRow(2, "G1", "大梁", section="H-248X124X5X8", material="TMCP325B"),
             SectionRow(3, "G2", "大梁", section="BH-1000X350X19X28", material="SN400B"),
@@ -296,6 +322,7 @@ class MaterialOutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.dxf"
             dest = Path(directory) / "source.dwg"
+            frame = self.current_marker_frame(Path(directory) / "current-frame.dxf")
             template = self.template().with_frame_dwg(frame)
             render_dxf(source, sheet, template, DrawingMetadata(), plan)
             convert_dxf_to_dwg(source, dest)
@@ -307,7 +334,7 @@ class MaterialOutputTests(unittest.TestCase):
         source_workbook = root / "test_data" / "示例_图纸列表与2F部材表.xlsx"
         if not source_workbook.exists():
             self.skipTest("bundled workbook unavailable")
-        template = self.template().with_frame_dwg(SAFE_FRAME_DWG)
+        template = self.template()
         workbook = read_workbook(source_workbook, template)
         sheet = workbook.sheets[0]
         grades = ("SS400", "SN400B", "TMCP325B", "SM490A")
@@ -318,6 +345,8 @@ class MaterialOutputTests(unittest.TestCase):
             source = Path(directory) / "2F.dxf"
             pdf = Path(directory) / "2F.pdf"
             dwg = Path(directory) / "2F.dwg"
+            frame = self.current_marker_frame(Path(directory) / "current-frame.dxf")
+            template = self.template().with_frame_dwg(frame)
             render_dxf(source, sheet, template, DrawingMetadata(), plans[sheet.name])
             drawing = ezdxf.readfile(source)
             self.assertEqual(verify_material_cells(drawing, plans[sheet.name])["verified_rows"], len(sheet.source_rows))

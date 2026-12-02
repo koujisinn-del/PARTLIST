@@ -1,5 +1,5 @@
 {
-  "name": "A3部材表概念现场",
+  "name": "A3部材表概念現場",
   "paper": {
     "width": 420.0,
     "height": 297.0,
@@ -30,17 +30,17 @@
     "drawing_name": "図面名称",
     "drawing_number": "図面番号",
     "version": "R-X",
-    "creation_date": "20xx/xx/xx",
+    "creation_date": "20YY/MM/DD",
     "revision_date": "20XX/XX/XX",
     "revision_spacing": 5.0
   },
   "labels": {
-    "revision_history": "更新履历",
-    "legend": "图例 / 记号说明",
-    "legend_note": "特殊符号与一般注记由现场模板确定",
-    "site_info": "公司 / 现场信息",
-    "drawing_name": "图纸名称",
-    "drawing_number": "图号",
+    "revision_history": "更新履歴",
+    "legend": "圖例 / 記號說明",
+    "legend_note": "特殊符號與一般注記由現場模板確定",
+    "site_info": "公司 / 現場信息",
+    "drawing_name": "圖紙名稱",
+    "drawing_number": "圖號",
     "version": "版本"
   },
   "drawing_list": {
@@ -76,7 +76,7 @@
         {"field": "member_name", "label": "部件", "width": 26.0},
         {"field": "position", "label": "部位", "width": 18.0},
         {"field": "section", "label": "断面", "width": 56.0},
-        {"field": "material", "label": "材质", "width": 24.0},
+        {"field": "material", "label": "材質", "width": 24.0},
         {"field": "joint", "label": "継手", "width": 24.0},
         {"field": "remarks", "label": "備考", "width": 26.0}
       ]
@@ -96,8 +96,9 @@
         {"field": "member_name", "label": "部件", "width": 22.0},
         {"field": "position", "label": "部位", "width": 17.0},
         {"field": "section", "label": "断面", "width": 34.0},
-        {"field": "material", "label": "材质", "width": 16.0},
-        {"field": "joint", "label": "継手", "width": 15.0}
+        {"field": "material", "label": "材質", "width": 16.0},
+        {"field": "joint", "label": "継手", "width": 15.0},
+        {"field": "remarks", "label": "備考", "width": 22.0}
       ]
     }
   ],
@@ -106,6 +107,6 @@
     "y": 63.0,
     "width": 76.0,
     "height": 65.0,
-    "label": "楼层绑定注记 / 详图插入区"
+    "label": "樓層綁定注記 / 詳圖插入區"
   }
 }

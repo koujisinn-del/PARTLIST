@@ -1,4 +1,4 @@
-"""The material setting must control real templates and survive normal startup."""
+"""Material symbols are mandatory; opening preferences persist in both languages."""
 import os
 from pathlib import Path
 import tempfile
@@ -11,42 +11,40 @@ from material_drawing_generator.settings import UserSettings
 
 
 class MaterialUiTests(unittest.TestCase):
-    def test_single_window_toggle_site_save_load_and_restart(self):
+    def test_single_window_mandatory_materials_site_save_load_and_restart(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder, "MDG_MATERIAL_TRIAL": "1"}):
             root = tk.Tk()
             root.withdraw()
             try:
                 app = MaterialDrawingApp(root)
-                self.assertFalse(app._template().material_symbols_enabled)
-                app.material_symbols_var.set(True)
                 self.assertTrue(app._template().material_symbols_enabled)
+                self.assertFalse(hasattr(app, "material_checkbox"))
+                app.auto_open_var.set(app.tr("auto_open_both"))
                 app.template_name_var.set("材质配置测试")
                 app._save_site_template()
                 record = app.template_store.get("材质配置测试")
                 self.assertTrue(record["layout"]["material_symbols"]["enabled"])
                 self.assertTrue(record["ui"]["material_symbols"])
-                app.material_symbols_var.set(False)
-                self.assertFalse(app._template().material_symbols_enabled)
+                app.auto_open_var.set(app.tr("auto_open_none"))
                 app._load_site_template()
-                self.assertTrue(app.material_symbols_var.get())
+                self.assertEqual(app._selected_auto_open(), "both")
                 self.assertTrue(UserSettings.load().material_symbols)
                 app.template_name_var.set(app.template_store.default_name)
                 app._load_site_template()
-                self.assertFalse(app.material_symbols_var.get())
-                app.material_symbols_var.set(True)
+                self.assertTrue(app._template().material_symbols_enabled)
+                app.auto_open_var.set(app.tr("auto_open_pdf"))
                 app._save_settings()
                 self.assertNotIn("MaterialTrial", str(UserSettings.path()))
                 root.update_idletasks()
-                self.assertLess(app.material_checkbox.master.winfo_reqwidth(), 888)
+                self.assertLess(app.auto_open_combo.master.winfo_reqwidth(), 888)
             finally:
                 root.destroy()
             root = tk.Tk()
             root.withdraw()
             try:
                 app = MaterialDrawingApp(root, language="ja")
-                self.assertTrue(app.material_symbols_var.get())
-                app.material_symbols_var.set(False)
-                self.assertFalse(app._template().material_symbols_enabled)
+                self.assertTrue(app._template().material_symbols_enabled)
+                self.assertEqual(app._selected_auto_open(), "pdf")
                 self.assertEqual(root.title(), app.tr("app_title"))
                 # Review library content within the same app without opening
                 # an on-screen window during the test.
@@ -76,4 +74,4 @@ class MaterialUiTests(unittest.TestCase):
             self.assertTrue(preview.call_args.args[1].material_symbols_enabled)
         with patch("sys.argv", ["main.py", "--material-symbols"]), patch("main.run_gui") as run:
             main.main("zh")
-            run.assert_called_once_with("zh", material_symbols=True)
+            run.assert_called_once_with("zh")

@@ -48,12 +48,12 @@ def drawing_fixture():
 
 
 class CadOutputScaleTests(unittest.TestCase):
-    def test_only_three_exact_integer_values_are_accepted(self):
-        self.assertEqual(CAD_OUTPUT_SCALES, (100, 150, 200))
+    def test_only_four_exact_integer_values_are_accepted(self):
+        self.assertEqual(CAD_OUTPUT_SCALES, (150, 200, 250, 300))
         self.assertEqual(DEFAULT_CAD_OUTPUT_SCALE, 150)
         for value in CAD_OUTPUT_SCALES:
             self.assertEqual(validate_cad_output_scale(value), value)
-        for value in (True, False, 100.0, 150.0, "150", "200", 1, -1, 0, math.nan, math.inf):
+        for value in (True, False, 100, 100.0, 150.0, "150", "200", 1, -1, 0, math.nan, math.inf):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_cad_output_scale(value)
 
@@ -158,7 +158,7 @@ class CadOutputScaleTests(unittest.TestCase):
         from material_drawing_generator import service
         from material_drawing_generator.excel_marker import HighlightResult
         template = SiteTemplate.load(default_template_path())
-        row = SectionRow(2, "G1", "大梁", position="中央", section="H-100")
+        row = SectionRow(2, "G1", "大梁", position="中央", section="H-100", material="SS400")
         sheet = SheetData("2F", 1, [row], group_section_rows([row], template.category_order))
         workbook = WorkbookData("synthetic.xlsx", [sheet])
         real_scale = service.scale_document
@@ -182,7 +182,7 @@ class CadOutputScaleTests(unittest.TestCase):
             "material_drawing_generator.service.scale_document", side_effect=capture_scale
         ), patch.object(TextPdfBook, "add_cad_page", autospec=True, side_effect=capture_pdf):
             outputs = {}
-            for formats, factor, label in (({"dxf"}, 100, "dxf"), ({"pdf"}, 200, "pdf")):
+            for formats, factor, label in (({"dxf"}, 300, "dxf"), ({"pdf"}, 200, "pdf")):
                 root = Path(directory) / label
                 outputs[label] = generate_drawings("synthetic.xlsx", root, template, formats, cad_output_scale=factor)
                 generated = outputs[label].sheets[0]
@@ -192,7 +192,7 @@ class CadOutputScaleTests(unittest.TestCase):
                     bounds = bbox.extents(final.modelspace())
                     self.assertAlmostEqual(bounds.extmin.x, paper_extents[-1][0][0] * factor)
                     self.assertAlmostEqual(bounds.extmax.x, paper_extents[-1][1][0] * factor)
-                    self.assertEqual(tuple(final.header["$LIMMAX"]), (42000, 29700))
+                    self.assertEqual(tuple(final.header["$LIMMAX"]), (126000, 89100))
                 else:
                     self.assertIn("pdf", generated.files)
                     self.assertNotIn("dxf", generated.files)
@@ -251,7 +251,7 @@ class CadOutputScaleTests(unittest.TestCase):
 
     def test_service_default_uses_template_scale_then_150_for_legacy_template(self):
         from material_drawing_generator.excel_marker import HighlightResult
-        row = SectionRow(2, "G1", "大梁", section="H-100")
+        row = SectionRow(2, "G1", "大梁", section="H-100", material="SS400")
         sheet = SheetData("2F", 1, [row], group_section_rows([row], ["大梁"]))
         workbook = WorkbookData("synthetic.xlsx", [sheet])
         with tempfile.TemporaryDirectory() as directory, patch(
@@ -307,7 +307,7 @@ class CadOutputScaleTests(unittest.TestCase):
             try:
                 root.geometry("920x700")
                 app = MaterialDrawingApp(root, language="zh")
-                self.assertEqual(tuple(app.cad_output_scale_combo.cget("values")), ("100", "150", "200"))
+                self.assertEqual(tuple(app.cad_output_scale_combo.cget("values")), ("150", "200", "250", "300"))
                 root.update_idletasks()
                 scale_row_right = app.cad_output_scale_combo.master.winfo_width()
                 for widget in (app.cad_output_scale_label, app.cad_output_scale_combo, app.cad_output_scale_note):

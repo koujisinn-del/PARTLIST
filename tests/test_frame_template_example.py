@@ -25,6 +25,16 @@ EXAMPLE_DXF = ROOT / "docs" / "frame_template_example" / "frame_template_example
 
 class FrameTemplateExampleTests(unittest.TestCase):
     @staticmethod
+    def make_current_marker_frame(path: Path) -> Path:
+        document = ezdxf.readfile(EXAMPLE_DXF)
+        matches = [entity for entity in document.modelspace().query("TEXT") if entity.dxf.text == "作成日"]
+        if len(matches) != 1:
+            raise AssertionError("expected source example frame to contain one legacy creation label")
+        matches[0].dxf.text = "20YY/MM/DD"
+        document.saveas(path)
+        return path
+
+    @staticmethod
     def write_excel(path: Path, dates: list[str]) -> None:
         def worksheet(rows):
             xml_rows = []
@@ -37,7 +47,7 @@ class FrameTemplateExampleTests(unittest.TestCase):
             return '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + "".join(xml_rows) + "</sheetData></worksheet>"
 
         drawing_rows = [
-            ["图纸名称", "图纸编号", *[str(index) for index in range(len(dates))]],
+            ["図面名称", "図面番号", *[str(index) for index in range(len(dates))]],
             ["2F梁リスト", "B-204", *dates],
         ]
         part_rows = [
@@ -47,7 +57,7 @@ class FrameTemplateExampleTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
             archive.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
-            archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="图纸列表" sheetId="1" r:id="rId1"/><sheet name="2F梁リスト" sheetId="2" r:id="rId2"/></sheets></workbook>')
+            archive.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="図面リスト" sheetId="1" r:id="rId1"/><sheet name="2F梁リスト" sheetId="2" r:id="rId2"/></sheets></workbook>')
             archive.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>')
             archive.writestr("xl/worksheets/sheet1.xml", worksheet(drawing_rows))
             archive.writestr("xl/worksheets/sheet2.xml", worksheet(part_rows))
@@ -68,7 +78,8 @@ class FrameTemplateExampleTests(unittest.TestCase):
         self.assertEqual(text.count("作成日"), 1)
         self.assertEqual(text.count("日付"), 1)
         placeholders = SiteTemplate.load(default_template_path()).frame_placeholders
-        self.assertEqual(placeholders["creation_date_aliases"], ["作成日"])
+        self.assertEqual(placeholders["creation_date"], "20YY/MM/DD")
+        self.assertNotIn("creation_date_aliases", placeholders)
         self.assertEqual(placeholders["revision_date_aliases"], ["日付", "提出日付"])
         self.assertEqual(placeholders["revision_spacing"], 5.0)
 
@@ -82,6 +93,9 @@ class FrameTemplateExampleTests(unittest.TestCase):
         sheet = SheetData("2F梁リスト", 1, [row], group_section_rows([row], ["大梁"]))
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder)
+            template = SiteTemplate.load(default_template_path()).with_frame_dwg(
+                self.make_current_marker_frame(output / "current-frame.dxf")
+            )
             results = []
             for dates in (["2026-10-26"], ["2026-09-01", "2026-10-26"]):
                 suffix = str(len(dates))
@@ -130,9 +144,11 @@ class FrameTemplateExampleTests(unittest.TestCase):
     @unittest.skipUnless((_converter_root() / "dwg2dxf.exe").is_file(), "LibreDWG reader unavailable")
     @unittest.skipUnless((_converter_root() / "dwgwrite.exe").is_file(), "LibreDWG writer unavailable")
     def test_excel_drawing_list_single_and_multiple_dates_fill_example(self):
-        template = SiteTemplate.load(default_template_path()).with_frame_dwg(EXAMPLE_DWG)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            template = SiteTemplate.load(default_template_path()).with_frame_dwg(
+                self.make_current_marker_frame(root / "current-frame.dxf")
+            )
             for dates in (["2026-10-26"], ["2026-09-01", "2026-10-26"]):
                 suffix = str(len(dates))
                 workbook_path = root / f"input-{suffix}.xlsx"
@@ -143,7 +159,7 @@ class FrameTemplateExampleTests(unittest.TestCase):
                 generated = result.sheets[0]
                 self.assertEqual(generated.drawing_number, "B-204")
                 self.assertEqual(generated.version, str(len(dates) - 1))
-                self.assertEqual(generated.drawing_date, dates[-1])
+                self.assertEqual(generated.drawing_date, dates[0])
                 self.assertGreater(Path(result.pdf_path).stat().st_size, 1000)
                 self.assertGreater(Path(generated.files["dwg"]).stat().st_size, 1000)
                 document = ezdxf.readfile(generated.files["dxf"])
@@ -152,7 +168,8 @@ class FrameTemplateExampleTests(unittest.TestCase):
                 self.assertIn("2F梁リスト", values)
                 self.assertIn("B-204", values)
                 self.assertIn(f"R-{len(dates) - 1}", values)
-                self.assertIn("26.10.26", values)
+                earliest = dates[0]
+                self.assertIn(f"{earliest[2:4]}.{earliest[5:7]}.{earliest[8:10]}", values)
                 self.assertNotIn("作成日", values)
                 self.assertNotIn("日付", values)
                 history = sorted(

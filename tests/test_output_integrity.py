@@ -109,10 +109,13 @@ class OutputIntegrityTests(unittest.TestCase):
                     captures.append((str(value), size, y2 - y1))
 
         draw_sheet(Capture(), sheet, self.template, DrawingMetadata())
-        self.assertEqual(len({size for _, size, _ in captures}), 1)
+        title_size = next(size for value, size, _ in captures if value == "大梁部材リスト")
+        body_sizes = {size for value, size, _ in captures if value != "大梁部材リスト"}
+        self.assertEqual(len(body_sizes), 1)
+        self.assertAlmostEqual(title_size, next(iter(body_sizes)) * 1.5)
         unit = next(height for value, _, height in captures if value == "部件")
         self.assertAlmostEqual(next(h for value, _, h in captures if value == "G1"), unit * 5)
-        self.assertTrue(all(abs(h - unit) < 1e-8 for value, _, h in captures if value != "G1"))
+        self.assertTrue(all(abs(h - unit) < 1e-8 for value, _, h in captures if value not in {"G1", "大梁部材リスト"}))
 
     def test_impossible_width_is_not_hidden_by_shrinking(self):
         sheet = sheet_with([SectionRow(2, "G1", "大梁", section="梁" * 1000)])

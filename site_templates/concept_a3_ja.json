@@ -30,7 +30,7 @@
     "drawing_name": "図面名称",
     "drawing_number": "図面番号",
     "version": "R-X",
-    "creation_date": "20xx/xx/xx",
+    "creation_date": "20YY/MM/DD",
     "revision_date": "20XX/XX/XX",
     "revision_spacing": 5.0
   },
@@ -97,7 +97,8 @@
         {"field": "position", "label": "部位", "width": 17.0},
         {"field": "section", "label": "断面", "width": 34.0},
         {"field": "material", "label": "材質", "width": 16.0},
-        {"field": "joint", "label": "継手", "width": 15.0}
+        {"field": "joint", "label": "継手", "width": 15.0},
+        {"field": "remarks", "label": "備考", "width": 22.0}
       ]
     }
   ],

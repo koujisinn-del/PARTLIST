@@ -1,7 +1,7 @@
 """Explicit material-to-symbol rules shared by CAD and PDF generation.
 
-The source Excel value is never modified here.  Lookup accepts whitespace and
-fullwidth Latin letters/digits, but deliberately preserves enclosed characters.
+The source Excel value is never modified here. Lookup remains case-sensitive;
+explicit aliases are the only way to accept alternate material spellings.
 
 To add a custom material, append a record to ``material_libraries/custom.json``::
 
@@ -34,14 +34,13 @@ _FULLWIDTH_ALPHANUMERIC = str.maketrans({
     for start, end in ((0xFF10, 0xFF19), (0xFF21, 0xFF3A), (0xFF41, 0xFF5A))
     for code in range(start, end + 1)
 })
-_ASCII_UPPER = str.maketrans("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 def material_lookup_key(value: str) -> str:
     """Make a lookup-only key without NFKC-folding meaningful symbol glyphs."""
     if not isinstance(value, str):
         raise ValueError("材质名称必须是文字。")
-    return re.sub(r"\s+", "", value.translate(_FULLWIDTH_ALPHANUMERIC)).translate(_ASCII_UPPER)
+    return re.sub(r"\s+", "", value.translate(_FULLWIDTH_ALPHANUMERIC))
 
 
 @dataclass(frozen=True)

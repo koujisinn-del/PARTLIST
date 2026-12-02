@@ -160,10 +160,10 @@ class TableTextFallbackTests(unittest.TestCase):
             reader.assert_not_called()
 
     def test_two_step_fit_failure_stops_before_excel_marking_and_output_creation(self):
-        sheet = make_sheet([SectionRow(2, "梁" * 1000, "大梁", section="H-100")])
+        sheet = make_sheet([SectionRow(2, "梁" * 1000, "大梁", section="H-100", material="SS400")])
         template = SiteTemplate.load(default_template_path())
         template.data["dynamic_table_layout"]["auto_text_shrink_steps"] = 2
-        with tempfile.TemporaryDirectory(dir=ROOT / ".test-temp" / "shrink-dev") as directory:
+        with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "must-not-create"
             with patch("material_drawing_generator.service.read_workbook", return_value=WorkbookData("synthetic", [sheet])), patch(
                 "material_drawing_generator.service.apply_submission_highlighting",
@@ -182,7 +182,7 @@ class TableTextFallbackTests(unittest.TestCase):
             parser.parse_args(["--input", "x.xlsx", "--auto-text-shrink-steps", "3"])
 
     def test_service_reports_selected_step_and_warning_and_scales_same_layout(self):
-        rows = [SectionRow(2, "梁" * 35, "大梁", position="中央", section="H-100")]
+        rows = [SectionRow(2, "梁" * 35, "大梁", position="中央", section="H-100", material="SS400")]
         sheet = make_sheet(rows)
         template = SiteTemplate.load(default_template_path())
         base, reduced = required_width(sheet, 1.0), required_width(sheet, 0.9)
@@ -268,7 +268,7 @@ class TableTextFallbackTests(unittest.TestCase):
             rejected_template = SiteTemplate.load(default_template_path())
             rejected_template.data.setdefault("material_symbols", {})["enabled"] = True
             rejected_template.data["dynamic_table_layout"].update({"right": 66, "auto_text_shrink_steps": requested_steps})
-            with tempfile.TemporaryDirectory(dir=ROOT / ".test-temp" / "shrink-dev") as rejected_directory:
+            with tempfile.TemporaryDirectory() as rejected_directory:
                 rejected_output = Path(rejected_directory) / "must-not-create"
                 with patch("material_drawing_generator.service.read_workbook", return_value=workbook), patch(
                     "material_drawing_generator.service.apply_submission_highlighting",

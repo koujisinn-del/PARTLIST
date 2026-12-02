@@ -52,7 +52,10 @@ class MaterialSymbolImportTests(unittest.TestCase):
             self.assertTrue(png.startswith(b"\x89PNG"))
             append_custom_rule(rule, custom)
             source.unlink()
-            loaded = MaterialLibrary.load(custom_path=custom).resolve("tg")
+            library = MaterialLibrary.load(custom_path=custom)
+            loaded = library.resolve("TG")
+            with self.assertRaises(ValueError):
+                library.resolve("tg")
             self.assertEqual(loaded.geometry, rule.geometry)
             doc = ezdxf.new("R2007")
             factory = SymbolFactory(_cjk_font_filename())

@@ -273,7 +273,9 @@ def _entity_snapshot(document) -> Counter:
                 style_info = _style_signature(style)
                 visible = (entity.dxf.get("invisible", 0), entity.dxf.get("color", 256))
                 if kind == "MTEXT":
-                    placement = (entity.dxf.attachment_point, round(entity.dxf.width, 5),
+                    # DXF width is optional; omission means unbounded text,
+                    # represented consistently with an explicit zero width.
+                    placement = (entity.dxf.attachment_point, round(entity.dxf.get("width", 0) or 0, 5),
                                  round(entity.get_rotation(), 5))
                 else:
                     h, v = entity.dxf.halign, entity.dxf.valign

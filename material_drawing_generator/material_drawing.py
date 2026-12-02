@@ -358,7 +358,7 @@ class SymbolFactory:
         vertical_clearance = vertical_padding * 2
         if width > x2 - x1 - 1.2 + 1e-5 or geom.height * size > y2 - y1 - vertical_clearance + 1e-5:
             raise ValueError(f"{plan.name} 第 {row.source_row} 行：材质符号与断面无法放入单元格，请扩大整体行高或列宽。")
-        left = (x1 + x2 - width) / 2
+        left = x1 + 0.6
         center_y = (y1 + y2) / 2
         text_x = left + geom.width * size + (0.4 if not rule.is_unmarked else 0)
         entity = adapter.modelspace.add_text(binding.section, dxfattribs={

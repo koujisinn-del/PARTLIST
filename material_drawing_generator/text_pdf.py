@@ -28,7 +28,9 @@ def pdf_font(filename: str):
         path = Path("C:/Windows/Fonts") / path.name
     if not path.is_file():
         raise ValueError(f"找不到可嵌入的文字字体：{filename}。请在公司电脑安装对应字体。")
-    name = "MDG_" + path.stem
+    if path.name.lower() != "yugothl.ttc":
+        raise ValueError(f"PDF 仅允许使用 Yu Gothic Light（YuGothL.ttc），当前字体：{path.name}。")
+    name = "MDG_YuGothicLight"
     font = TTFont(name, str(path), subfontIndex=0)
     if name not in pdfmetrics.getRegisteredFontNames():
         pdfmetrics.registerFont(font)
@@ -114,7 +116,8 @@ class TextBackend(Backend):
         if not text.strip():
             return
         text = unicode_text(text)
-        filename = properties.font.filename
+        from .drawing import _cjk_font_filename
+        filename = _cjk_font_filename()
         name, font, _, scale, baseline = pdf_font(filename)
         assert_glyphs(text, font)
         c = self.canvas
@@ -152,8 +155,9 @@ class TextPdfBook:
         # The rendering machine's embeddable CJK font must not overwrite the
         # original CAD font definitions. Work on a detached copy only.
         import copy
-        from .drawing import _apply_pdf_font_to_styles, _cjk_font_filename
+        from .drawing import _apply_pdf_font_to_styles, _cjk_font_filename, _normalize_mtext_fonts
         document = copy.deepcopy(document)
+        _normalize_mtext_fonts(document)
         _apply_pdf_font_to_styles(document, _cjk_font_filename())
         c = self.canvas
         c.saveState()

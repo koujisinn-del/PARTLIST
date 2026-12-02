@@ -27,14 +27,16 @@ class MaterialLibraryTests(unittest.TestCase):
         self.assertFalse(library.resolve("SM490A").is_unmarked)
         self.assertEqual(len(library.fingerprint), 64)
 
-    def test_lookup_accepts_only_deliberate_normalization(self):
+    def test_lookup_is_case_sensitive_and_keeps_only_deliberate_width_aliasing(self):
         library = MaterialLibrary.load()
-        original = "　ｔｍｃｐ ３２５ Ｂ　"
+        original = "　ＴＭＣＰ ３２５ Ｂ　"
         self.assertEqual(library.resolve(original).material, "TMCP325B")
-        self.assertEqual(original, "　ｔｍｃｐ ３２５ Ｂ　")
+        self.assertEqual(original, "　ＴＭＣＰ ３２５ Ｂ　")
         self.assertEqual(material_lookup_key("Ⓑ🄱🅱"), "Ⓑ🄱🅱")
         with self.assertRaisesRegex(ValueError, "未在基础库"):
             library.resolve("TMCP325Ⓑ")
+        with self.assertRaisesRegex(ValueError, "未在基础库"):
+            library.resolve("tmcp325b")
 
     def test_unknown_and_empty_are_not_unmarked(self):
         library = MaterialLibrary.load()
@@ -52,7 +54,9 @@ class MaterialLibraryTests(unittest.TestCase):
                 "prefix": "T", "inner": "B", "shape": "triangle",
             }]}), encoding="utf-8")
             custom = MaterialLibrary.load(custom_path=path)
-            self.assertEqual(custom.resolve("CUSTOM-ONE").material, "CUSTOM1")
+            self.assertEqual(custom.resolve("custom-one").material, "CUSTOM1")
+            with self.assertRaisesRegex(ValueError, "未在基础库"):
+                custom.resolve("CUSTOM-ONE")
             self.assertEqual(len(custom.rules), len(base.rules) + 1)
             self.assertNotEqual(custom.fingerprint, base.fingerprint)
             self.assertEqual(custom.fingerprint, MaterialLibrary.load(custom_path=path).fingerprint)
@@ -61,7 +65,7 @@ class MaterialLibraryTests(unittest.TestCase):
 
     def test_custom_cannot_shadow_base_canonical_or_alias(self):
         cases = [
-            {"material": "ｓｓ４００", "aliases": [], "shape": "circle"},
+            {"material": "SS400", "aliases": [], "shape": "circle"},
             {"material": "CUSTOM", "aliases": ["SS 400"], "shape": "circle"},
             {"material": "CUSTOM", "aliases": ["CUSTOM"], "shape": "circle"},
         ]
@@ -70,7 +74,7 @@ class MaterialLibraryTests(unittest.TestCase):
             for record in cases:
                 with self.subTest(record=record):
                     path.write_text(json.dumps({"schema_version": 1, "symbols": [record]}), encoding="utf-8")
-                    with self.assertRaisesRegex(ValueError, "不能覆盖"):
+                    with self.assertRaisesRegex(ValueError, "重复"):
                         MaterialLibrary.load(custom_path=path)
 
     def test_invalid_geometry_and_ambiguous_no_mark_fail(self):
