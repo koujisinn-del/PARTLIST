@@ -47,7 +47,7 @@ def main():
         rows.append([
             ("Gb" if index % 2 else "GB") + str(index + 1),
             "小梁" if index % 2 else "大梁", "全断面",
-            "H-300X150X6.5X9", rule.material, "J1", "確認用",
+            ("H-300X150X6.5X9", "H-900X300X16X28", "L-65X65X6")[index % 3], rule.material, "J1", "確認用",
         ])
     workbook = source / "fictional_materials.xlsx"
     write_xlsx(workbook, [

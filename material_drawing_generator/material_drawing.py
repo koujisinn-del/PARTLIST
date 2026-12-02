@@ -42,6 +42,11 @@ class SheetMaterials:
         item = self.bindings[row.source_row]
         return self.factory.combined_width(item.rule, item.section, size)
 
+    def alignment_width(self, row, size: float) -> float:
+        item = self.bindings[row.source_row]
+        symbol_width = self.factory.geometry(item.rule).width * size
+        return symbol_width + (0.4 if symbol_width else 0) + self.factory.text_ink_width(item.section, size)
+
 
 def place_text_middle_left_baseline(entity, x: float, center_y: float,
                                     font_filename: str, size: float) -> float:
@@ -290,6 +295,12 @@ class SymbolFactory:
         symbol_width = self.geometry(rule).width * size
         return symbol_width + (0.4 if symbol_width else 0) + self.font.text_width_ex(section, size)
 
+    def text_ink_width(self, text: str, size: float) -> float:
+        if not text.strip():
+            return 0.0
+        lower, upper = self._ink(text)
+        return (upper.x - lower.x) * size
+
     @staticmethod
     def _add_imported_primitive(block, item, style: str) -> None:
         kind, *values = item
@@ -347,18 +358,22 @@ class SymbolFactory:
         installed.add(name)
         return name
 
-    def draw_cell(self, adapter, plan: SheetMaterials, row, x1, y1, x2, y2, size, vertical_padding: float = 0.3):
+    def draw_cell(self, adapter, plan: SheetMaterials, row, x1, y1, x2, y2, size,
+                  vertical_padding: float = 0.3, left_padding: float = 0.6):
         binding = plan.bindings[row.source_row]
         rule = binding.rule
         geom = self.geometry(rule)
         width = self.combined_width(rule, binding.section, size)
         vertical_padding = float(vertical_padding)
+        left_padding = float(left_padding)
+        if not math.isfinite(left_padding) or left_padding < 0.6:
+            raise ValueError("断面左侧留白必须是不小于 0.6 的有限数值。")
         if vertical_padding < 0 or not math.isfinite(vertical_padding):
             raise ValueError("材质符号单元格上下留白必须是非负有限数值。")
         vertical_clearance = vertical_padding * 2
         if width > x2 - x1 - 1.2 + 1e-5 or geom.height * size > y2 - y1 - vertical_clearance + 1e-5:
             raise ValueError(f"{plan.name} 第 {row.source_row} 行：材质符号与断面无法放入单元格，请扩大整体行高或列宽。")
-        left = x1 + 0.6
+        left = x1 + left_padding
         center_y = (y1 + y2) / 2
         text_x = left + geom.width * size + (0.4 if not rule.is_unmarked else 0)
         entity = adapter.modelspace.add_text(binding.section, dxfattribs={

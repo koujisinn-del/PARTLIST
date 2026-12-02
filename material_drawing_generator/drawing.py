@@ -936,6 +936,22 @@ def _draw_table(
         adapter.line(x, bottom, x + total_width, bottom, layer, 0.12)
         return 0
 
+    # Center one shared content span in the column, then left-align every row
+    # to its start. Short rows must not be individually centered or border-hugging.
+    section_padding: dict[int, float] = {}
+    for index, column in enumerate(columns):
+        if column["field"] != "section":
+            continue
+        if material_plan is not None:
+            longest = max(material_plan.alignment_width(row, table_font_size)
+                          for group in groups for row in group.rows)
+        else:
+            from .material_drawing import SymbolFactory
+            factory = SymbolFactory(_cjk_font_filename())
+            longest = max(factory.text_ink_width(_safe_drawing_text(row.section), table_font_size)
+                          for group in groups for row in group.rows)
+        section_padding[index] = max(0.6, (widths[index] - longest) / 2.0)
+
     current_top = header_bottom
     rendered_rows = 0
     for group in groups:
@@ -960,12 +976,13 @@ def _draw_table(
                         adapter, material_plan, section_row, x_positions[column_index], row_bottom,
                         x_positions[column_index + 1], row_top, table_font_size,
                         vertical_padding=0.3 * float(table.get("text_shrink_factor", 1.0)),
+                        left_padding=section_padding[column_index],
                     )
                     continue
                 value = section_row.value_for(str(column["field"]))
                 adapter.center_position_ink = column["field"] == "position"
                 adapter.text_box(
-                    x_positions[column_index],
+                    x_positions[column_index] + (section_padding.get(column_index, 0.6) - 0.6),
                     row_bottom,
                     x_positions[column_index + 1],
                     row_top,
