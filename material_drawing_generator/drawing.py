@@ -890,6 +890,7 @@ def _draw_table(
     table_font_size: float,
     material_plan=None,
 ):
+    from ezdxf.fonts import fonts
     x = float(table["x"])
     top = float(table["top"])
     header_height = float(table["header_height"])
@@ -939,6 +940,7 @@ def _draw_table(
     # Center one shared content span in the column, then left-align every row
     # to its start. Short rows must not be individually centered or border-hugging.
     section_padding: dict[int, float] = {}
+    table_cell_padding = 2.5 * fonts.make_font(_cjk_font_filename(), 1.0).text_width_ex("あ", table_font_size)
     for index, column in enumerate(columns):
         if column["field"] != "section":
             continue
@@ -950,7 +952,7 @@ def _draw_table(
             factory = SymbolFactory(_cjk_font_filename())
             longest = max(factory.text_ink_width(_safe_drawing_text(row.section), table_font_size)
                           for group in groups for row in group.rows)
-        section_padding[index] = max(0.6, (widths[index] - longest) / 2.0)
+        section_padding[index] = max(table_cell_padding, (widths[index] - longest) / 2.0)
 
     current_top = header_bottom
     rendered_rows = 0
@@ -977,6 +979,7 @@ def _draw_table(
                         x_positions[column_index + 1], row_top, table_font_size,
                         vertical_padding=0.3 * float(table.get("text_shrink_factor", 1.0)),
                         left_padding=section_padding[column_index],
+                        right_padding=section_padding[column_index],
                     )
                     continue
                 value = section_row.value_for(str(column["field"]))
@@ -1128,7 +1131,6 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
     prepared = []
     minimums = []
     minimums_by_table = []
-    weights = []
     for table in tables:
         groups = sheet.groups_for_category(table["category"])
         # Material is source data for a mark in front of the section, never an
@@ -1150,12 +1152,13 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
         if size <= 0:
             raise DrawingError(f"{table['title']} 的单位行高不足。")
         table_minimums = []
+        cell_padding = 2.5 * font.text_width_ex("あ", size)
         for column in table["columns"]:
             values = [str(column["label"])]
             if material_plan is not None and column["field"] == "section":
                 measured = [font.text_width_ex(str(column["label"]), size)]
                 measured.extend(material_plan.column_width(row, size) for group in groups for row in group.rows)
-                width = max(measured) + 1.2
+                width = max(measured) + 2 * cell_padding
                 vertical_padding = 0.3 * float(layout.get("_auto_text_shrink_factor", 1.0))
                 for group in groups:
                     for row in group.rows:
@@ -1167,6 +1170,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                             material_plan.factory.draw_cell(
                                 adapter, probe_plan, row, 0.0, 0.0, width + 0.01, fixed_unit, size,
                                 vertical_padding=vertical_padding,
+                                left_padding=cell_padding, right_padding=cell_padding,
                             )
                         except ValueError as exc:
                             if any(marker in str(exc) for marker in (
@@ -1178,12 +1182,10 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                             raise
             else:
                 values.extend(row.value_for(column["field"]) for group in groups for row in group.rows)
-                width = max(font.text_width_ex(_safe_drawing_text(value), size) for value in values) + 1.2
-            # Small numerical tolerance is not additional user-visible padding.
-            minimum = width + 0.01
+                width = max(font.text_width_ex(_safe_drawing_text(value), size) for value in values) + 2 * cell_padding
+            minimum = width
             minimums.append(minimum)
             table_minimums.append(minimum)
-            weights.append(float(column["width"]))
         prepared.append((table, groups, size))
         minimums_by_table.append(table_minimums)
     needed = sum(minimums)
@@ -1193,13 +1195,8 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
             f"当前可用列宽合计 {available:.1f} mm。请调整整表字号或表格间距；"
             "不会单独缩小文字、越出 A3 或拆成多页。"
         )
-    # Widths are automatic: honour every string's required width first, then
-    # distribute spare space according to the site's column proportions.
-    # A longer value widens its column, not changes that cell's font.
-    total_weight = sum(weights)
-    budget = min(available, max(total_weight, needed))
-    spare = budget - needed
-    index = 0
+    # The measured widths are the complete table budget; template proportions
+    # and legacy spare widths do not inflate content-fit columns.
     x = left
     overflowed = False
     for table_index, (table, groups, size) in enumerate(prepared):
@@ -1208,9 +1205,8 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
         # provisional x. Recompute against this final normal-layout position.
         table["top"] = layout_top
         table["max_height"] = layout_top - layout_bottom
-        for column in table["columns"]:
-            column["width"] = minimums[index] + spare * weights[index] / total_weight
-            index += 1
+        for column, width in zip(table["columns"], minimums_by_table[table_index]):
+            column["width"] = width
         table_width = sum(c["width"] for c in table["columns"])
         note = template.data.get("note_area")
         if isinstance(note, dict) and x < float(note["x"]) + float(note["width"]) and x + table_width > float(note["x"]):

@@ -47,7 +47,7 @@ def required_width(sheet, factor, material_plan=None):
         measured = [font.text_width_ex(value, factor) for value in values]
         if material_plan is not None and col["field"] == "section":
             measured.extend(material_plan.column_width(row, factor) for group in groups for row in group.rows)
-        total += max(measured) + 1.21
+        total += max(measured) + 5 * font.text_width_ex("あ", factor)
     return total
 
 
@@ -61,6 +61,24 @@ class TableTextFallbackTests(unittest.TestCase):
         for bad in (True, False, 0.0, 1.0, "1", "2", -1, 3, math.nan):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 validate_auto_text_shrink_steps(bad)
+
+    def test_columns_use_fullwidth_padding_and_ignore_legacy_widths(self):
+        sheet = make_sheet([SectionRow(2, "G1", "大梁", position="P1", section="H-100", remarks="")])
+        table = _prepare_tables(sheet, SiteTemplate.load(default_template_path()))[0][0]
+        font = fonts.make_font(_cjk_font_filename(), 1.0)
+        pad = 2.5 * font.text_width_ex("あ", 1.0)
+        for column in table["columns"]:
+            values = [column["label"], *(row.value_for(column["field"]) for row in sheet.source_rows)]
+            expected = max(font.text_width_ex(value, 1.0) for value in values) + 2 * pad
+            self.assertAlmostEqual(column["width"], expected, places=6)
+        remarks = next(column for column in table["columns"] if column["field"] == "remarks")
+        self.assertAlmostEqual(remarks["width"], font.text_width_ex("備考", 1.0) + 2 * pad, places=6)
+
+        inflated = SiteTemplate.load(default_template_path())
+        for column in inflated.table_for_category("大梁")["columns"]:
+            column["width"] = 900.0
+        inflated_table = _prepare_tables(sheet, inflated)[0][0]
+        self.assertEqual([c["width"] for c in inflated_table["columns"]], [c["width"] for c in table["columns"]])
 
     def test_zero_keeps_original_size_and_existing_continuation_does_not_shrink(self):
         rows = [SectionRow(i + 2, "BeamA", "大梁", position=f"P{i}", section=f"H-{i}") for i in range(100)]

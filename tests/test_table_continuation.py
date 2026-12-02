@@ -64,7 +64,7 @@ class TableContinuationTests(unittest.TestCase):
     def test_right_of_note_area_uses_full_vertical_space(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
         layout = self.template.data["dynamic_table_layout"]
-        layout["left"], layout["right"] = 250.0, 300.0
+        layout["left"], layout["right"] = 250.0, 500.0
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(columns[0][0]["max_height"], 214.0)
         self.assertEqual(len(columns[0][1][0].rows), 84)
