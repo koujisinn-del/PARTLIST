@@ -24,8 +24,15 @@ class SiteTemplateStore:
 
     def __init__(self, language: str = "zh", path: Path | None = None):
         self.language = language if language in {"zh", "ja"} else "zh"
-        self.path = path or (app_data_root() / f"site_templates_{self.language}.json")
+        root = app_data_root()
+        self.path = path or (root / "site_templates.json")
         self._records = self._load_records()
+        if path is None and not self.path.exists() and any(
+            (root / f"site_templates_{lang}.json").exists() for lang in ("zh", "ja")
+        ):
+            # Persist the first migration so switching language cannot change
+            # which original record keeps a conflicting name.
+            self._write()
 
     @property
     def default_name(self) -> str:
@@ -53,19 +60,44 @@ class SiteTemplateStore:
         }
 
     def _load_records(self) -> dict[str, dict[str, Any]]:
-        records = {self.default_name: self._default_record()}
-        if not self.path.exists():
-            return records
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return records
-        stored = payload.get("templates", {})
-        if isinstance(stored, dict):
-            for name, record in stored.items():
-                if isinstance(name, str) and isinstance(record, dict):
-                    records[name] = record
+        records = {}
+        paths = [(self.path, "shared")]
+        if self.path.parent == app_data_root() and self.path.name == "site_templates.json":
+            languages = (self.language, "zh" if self.language == "ja" else "ja")
+            paths.extend((self.path.parent / f"site_templates_{lang}.json", lang) for lang in languages)
+        for source, origin in paths:
+            if not source.exists():
+                continue
+            try:
+                payload = json.loads(source.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            stored = payload.get("templates", {}) if isinstance(payload, dict) else {}
+            if isinstance(stored, dict):
+                for name, record in stored.items():
+                    if isinstance(name, str) and isinstance(record, dict):
+                        if name not in records:
+                            records[name] = record
+                        elif records[name] != record:
+                            # Never discard a same-name legacy record. Reuse
+                            # its stable backup name on repeated migrations.
+                            backup = f"{name} [{origin}]"
+                            candidate, index = backup, 2
+                            while candidate in records and records[candidate] != record:
+                                candidate = f"{backup} ({index})"
+                                index += 1
+                            records.setdefault(candidate, record)
+        records.setdefault("默认现场", self._default_record_for("zh"))
+        records.setdefault("標準現場", self._default_record_for("ja"))
         return records
+
+    def _default_record_for(self, language: str) -> dict[str, Any]:
+        current = self.language
+        self.language = language
+        try:
+            return self._default_record()
+        finally:
+            self.language = current
 
     def names(self) -> list[str]:
         return sorted(self._records, key=natural_sort_key)

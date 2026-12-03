@@ -28,6 +28,7 @@ class MaterialBinding:
     original_material: str
     section: str
     rule: SymbolRule
+    category: str = ""
 
 
 @dataclass
@@ -37,15 +38,71 @@ class SheetMaterials:
     library_hash: str
     factory: "SymbolFactory"
     cells: list[dict] = field(default_factory=list)
+    _baseline_offsets: dict[float, float] = field(default_factory=dict)
+    _alignment_by_size: dict[float, dict[str, tuple[float, float, float, float]]] = field(default_factory=dict)
+
+    def _alignment_metrics_by_category(self, size: float) -> dict[str, tuple[float, float, float, float]]:
+        """Build one size's category metrics in a single binding pass."""
+        key = float(size)
+        if key in self._alignment_by_size:
+            return self._alignment_by_size[key]
+        totals: dict[str, list[float | bool]] = {}
+        for binding in self.bindings.values():
+            category = binding.category
+            values = totals.setdefault(category, [0.0, 0.0, 0.0, False])
+            geom = self.factory.geometry(binding.rule)
+            values[0] = max(float(values[0]), geom.left_extent * key)
+            values[1] = max(float(values[1]), geom.right_extent * key)
+            values[2] = max(
+                float(values[2]), self.factory.text_ink_width(binding.section, key),
+                self.factory.font.text_width_ex(binding.section, key),
+            )
+            values[3] = bool(values[3]) or not binding.rule.is_unmarked
+        result = {
+            category: (float(values[0]), float(values[1]), float(values[2]), 0.4 if values[3] else 0.0)
+            for category, values in totals.items()
+        }
+        self._alignment_by_size[key] = result
+        return result
+
+    def alignment_metrics(self, size: float, category: str = "") -> tuple[float, float, float, float]:
+        """Return cached symbol spans, gap and text width for one category."""
+        metrics = self._alignment_metrics_by_category(size)
+        if category in metrics:
+            return metrics[category]
+        # Hand-built one-row plans used by utilities may not carry category data.
+        if "" in metrics:
+            return metrics[""]
+        return (0.0, 0.0, 0.0, 0.0)
 
     def column_width(self, row, size: float) -> float:
-        item = self.bindings[row.source_row]
-        return self.factory.combined_width(item.rule, item.section, size)
+        left, right, section, gap = self.alignment_metrics(size, getattr(row, "category", ""))
+        return left + right + gap + section
 
     def alignment_width(self, row, size: float) -> float:
-        item = self.bindings[row.source_row]
-        symbol_width = self.factory.geometry(item.rule).width * size
-        return symbol_width + (0.4 if symbol_width else 0) + self.factory.text_ink_width(item.section, size)
+        return self.column_width(row, size)
+
+    def baseline_offset(self, size: float) -> float:
+        """One shared row baseline offset that keeps every mark within its cell."""
+        key = float(size)
+        if key not in self._baseline_offsets:
+            doc = ezdxf.new("R2007")
+            doc.styles.new("MDG_BASELINE", dxfattribs={"font": self.factory.font_filename})
+            modelspace = doc.modelspace()
+            all_entities = []
+            for binding in self.bindings.values():
+                text = modelspace.add_text(binding.section, dxfattribs={
+                    "style": "MDG_BASELINE", "height": key, "insert": (0, 0),
+                })
+                all_entities.append(text)
+                if not binding.rule.is_unmarked:
+                    name = self.factory.ensure_block(doc, binding.rule, "MDG_BASELINE")
+                    all_entities.append(modelspace.add_blockref(name, (0, 0), dxfattribs={
+                        "xscale": key, "yscale": key, "zscale": key,
+                    }))
+            bounds = bbox.extents(all_entities)
+            self._baseline_offsets[key] = -(bounds.extmin.y + bounds.extmax.y) / 2
+        return self._baseline_offsets[key]
 
 
 def place_text_middle_left_baseline(entity, x: float, center_y: float,
@@ -90,7 +147,7 @@ def prepare_material_job(workbook, font_filename: str) -> tuple[MaterialLibrary,
                 _, text_font, *_ = pdf_font(font_filename)
                 for field_name in ("member_name", "position", "section", "joint", "remarks"):
                     assert_glyphs(row.value_for(field_name), text_font)
-                bindings[row.source_row] = MaterialBinding(row.source_row, row.material, section, rule)
+                bindings[row.source_row] = MaterialBinding(row.source_row, row.material, section, rule, row.category)
             except ValueError as exc:
                 errors.append(f"{sheet.name} 第 {row.source_row} 行（{row.member_name}）：{exc}")
         plans[sheet.name] = SheetMaterials(sheet.name, bindings, library.fingerprint, factory)
@@ -107,6 +164,9 @@ class SymbolGeometry:
     lines: tuple[tuple[float, float, float, float], ...]
     circles: tuple[tuple[float, float, float], ...]
     primitives: tuple[tuple, ...] = ()
+    anchor_x: float = 0.0
+    left_extent: float = 0.0
+    right_extent: float = 0.0
 
 
 class SymbolFactory:
@@ -218,7 +278,11 @@ class SymbolFactory:
                 offset = -texts[rule.baseline_text_index][3]
                 primitives = tuple(self._translate_primitive_y(item, offset) for item in primitives)
                 y1, y2 = y1 + offset, y2 + offset
-            result = SymbolGeometry(x2 - x1, y2 - y1, (), (), (), primitives)
+            anchor_x = ((x1 + x2) / 2 if rule.symbol_anchor_x is None else rule.symbol_anchor_x)
+            result = SymbolGeometry(
+                x2 - x1, y2 - y1, (), (), (), primitives, anchor_x,
+                anchor_x - x1, x2 - anchor_x,
+            )
             self._geometry[name] = result
             return result
         texts, lines, circles = [], [], []
@@ -287,7 +351,7 @@ class SymbolFactory:
         else:
             circles = [(x, y + frame_center_y, radius) for x, y, radius in circles]
         width = cursor + 2 * rx
-        result = SymbolGeometry(width, 2 * ry, tuple(texts), tuple(lines), tuple(circles))
+        result = SymbolGeometry(width, 2 * ry, tuple(texts), tuple(lines), tuple(circles), (), cx, cx, width - cx)
         self._geometry[name] = result
         return result
 
@@ -364,7 +428,8 @@ class SymbolFactory:
         binding = plan.bindings[row.source_row]
         rule = binding.rule
         geom = self.geometry(rule)
-        width = self.combined_width(rule, binding.section, size)
+        prefix_left, shape_right, section_width, gap = plan.alignment_metrics(size, row.category)
+        width = prefix_left + shape_right + gap + section_width
         vertical_padding = float(vertical_padding)
         left_padding = float(left_padding)
         right_padding = float(right_padding)
@@ -379,20 +444,21 @@ class SymbolFactory:
             raise ValueError(f"{plan.name} 第 {row.source_row} 行：材质符号与断面无法放入单元格，请扩大整体行高或列宽。")
         left = x1 + left_padding
         center_y = (y1 + y2) / 2
-        text_x = left + geom.width * size + (0.4 if not rule.is_unmarked else 0)
+        section_baseline_y = center_y + plan.baseline_offset(size)
+        text_x = left + prefix_left + shape_right + gap
         entity = adapter.modelspace.add_text(binding.section, dxfattribs={
-            "style": adapter.text_style, "height": size, "layer": "TEXT",
+            "style": adapter.text_style, "height": size,
+            "layer": getattr(adapter, "generated_text_layer", "TEXT"),
+            "insert": (text_x, section_baseline_y),
         })
-        section_baseline_y = place_text_middle_left_baseline(
-            entity, text_x, center_y, self.font_filename, size
-        )
         insert = None
         if not rule.is_unmarked:
             block_name = self.ensure_block(adapter.doc, rule, adapter.text_style)
             baseline_anchored = not rule.geometry or rule.baseline_text_index is not None
             insert_y = section_baseline_y if baseline_anchored else center_y
-            insert = adapter.modelspace.add_blockref(block_name, (left, insert_y), dxfattribs={
-                "xscale": size, "yscale": size, "zscale": size, "layer": "TEXT",
+            insert_x = left + prefix_left - geom.anchor_x * size
+            insert = adapter.modelspace.add_blockref(block_name, (insert_x, insert_y), dxfattribs={
+                "xscale": size, "yscale": size, "zscale": size, "layer": getattr(adapter, "generated_text_layer", "TEXT"),
             })
         entities = [entity] + ([insert] if insert is not None else [])
         limits = bbox.extents(entities)
@@ -402,15 +468,9 @@ class SymbolFactory:
                 f"{plan.name} 第 {row.source_row} 行：材质符号与断面组合需要垂直空间 "
                 f"{limits.size.y:.3f}，当前可用 {available_y1 - available_y0:.3f}，未压缩字号或外框。"
             )
-        vertical_offset = center_y - limits.center.y
-        if entity is not None:
-            entity.translate(0, vertical_offset, 0)
-        if insert is not None:
-            insert.translate(0, vertical_offset, 0)
-        limits = bbox.extents(entities)
         if (limits.extmin.x < x1 + left_padding - 1e-5 or limits.extmax.x > x2 - right_padding + 1e-5
                 or limits.extmin.y < available_y0 - 1e-5 or limits.extmax.y > available_y1 + 1e-5):
-            raise ValueError(f"{plan.name} 第 {row.source_row} 行：材质符号或断面越出单元格，未交付。")
+            raise ValueError(f"{plan.name} 第 {row.source_row} 行：材质符号或断面越出单元格，未交付。 x={limits.extmin.x:.3f}..{limits.extmax.x:.3f} expected={x1 + left_padding:.3f}..{x2 - right_padding:.3f} y={limits.extmin.y:.3f}..{limits.extmax.y:.3f} expected={available_y0:.3f}..{available_y1:.3f}")
         plan.cells.append({
             "excel_row": row.source_row, "member": row.member_name, "material_input": binding.original_material,
             "material": rule.material, "symbol": rule.to_record(), "block": "" if rule.is_unmarked else rule.block_name,

@@ -399,7 +399,7 @@ class GroupingTests(unittest.TestCase):
         title = next(size for value, size in adapter.texts if value == "大梁部材リスト")
         body_sizes = [size for value, size in adapter.texts if value in {"部件", "部位", "断面", "G1", "中央", "H-500"}]
         self.assertGreaterEqual(len(body_sizes), 6)
-        self.assertTrue(all(abs(title - size * 1.5) < 1e-8 for size in body_sizes))
+        self.assertTrue(all(abs(title - size * 2.25) < 1e-8 for size in body_sizes))
 
     def test_unknown_categories_create_dynamic_table_areas(self):
         template = SiteTemplate.load(default_template_path())

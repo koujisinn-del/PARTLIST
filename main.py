@@ -12,13 +12,14 @@ from material_drawing_generator.template import SiteTemplate, default_template_p
 from material_drawing_generator.runtime_paths import dwg_tools_available
 from material_drawing_generator.cad_output_scale import CAD_OUTPUT_SCALES
 from material_drawing_generator.table_layout_policy import AUTO_TEXT_SHRINK_STEPS
+from material_drawing_generator.settings import UserSettings
 
 
 def build_parser(default_language: str = "zh") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Excel 部材表 → A3 PDF/DXF/DWG 图纸")
     parser.add_argument("--input", help="输入 .xlsx/.xlsm 文件")
     parser.add_argument("--output", help="输出文件夹")
-    parser.add_argument("--lang", choices=("zh", "ja"), default=default_language, help="界面语言")
+    parser.add_argument("--lang", choices=("zh", "ja"), default=None, help="界面语言")
     parser.add_argument("--template", default="", help="现场模板 JSON")
     parser.add_argument("--formats", default="pdf,dxf,dwg" if dwg_tools_available() else "pdf,dxf", help="pdf,dxf,dwg")
     parser.add_argument("--version", default="", help="图纸版本号")
@@ -46,10 +47,12 @@ def main(default_language: str | None = None):
         default_language = json.loads(config.read_text(encoding="utf-8"))["language"] if config.exists() else "zh"
     parser = build_parser(default_language)
     args = parser.parse_args()
+    selected_language = args.lang or UserSettings.load().language or default_language
+    selected_language = selected_language if selected_language in {"zh", "ja"} else default_language
     if not args.input:
-        run_gui(args.lang)
+        run_gui(selected_language)
         return
-    template_path = args.template or str(default_template_path(args.lang))
+    template_path = args.template or str(default_template_path(selected_language))
     template = SiteTemplate.load(template_path)
     template.data.setdefault("material_symbols", {})["enabled"] = True
     if args.preview:

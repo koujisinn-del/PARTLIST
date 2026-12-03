@@ -18,7 +18,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Arc, Circle, PathPatch
 
-from .material_drawing import SymbolFactory, place_text_middle_left_baseline
+from .material_drawing import SymbolFactory
 from .materials import SymbolRule
 
 
@@ -50,7 +50,7 @@ def symbol_preview_png(
         if type(value) is not int or not 8 <= value <= 4096:
             raise ValueError(f"{name} must be an integer between 8 and 4096")
     return _render_cached(rule.prefix, rule.inner, rule.shape, rule.geometry, rule.geometry_bounds,
-        rule.baseline_text_index, font_filename, height_px, max_width_px)
+        rule.baseline_text_index, rule.symbol_anchor_x, font_filename, height_px, max_width_px)
 
 
 @lru_cache(maxsize=256)
@@ -61,13 +61,14 @@ def _render_cached(
     geometry: tuple,
     geometry_bounds: tuple,
     baseline_text_index: int | None,
+    symbol_anchor_x: float | None,
     font_filename: str,
     height_px: int,
     max_width_px: int,
 ) -> bytes:
     rule = SymbolRule("PREVIEW", prefix=prefix, inner=inner, shape=shape,
         geometry=geometry, geometry_bounds=geometry_bounds,
-        baseline_text_index=baseline_text_index)
+        baseline_text_index=baseline_text_index, symbol_anchor_x=symbol_anchor_x)
     block = None
     if not rule.is_unmarked:
         document = ezdxf.new("R2007")
@@ -111,7 +112,8 @@ def symbol_section_preview_png(
     text = scene.add_text(section, dxfattribs={
         "style": "PREVIEW", "height": 1, "insert": (section_x, 0),
     })
-    section_baseline_y = place_text_middle_left_baseline(text, section_x, 0, font_filename, 1)
+    section_baseline_y = 0.0
+    text.dxf.insert = (section_x, section_baseline_y)
     if baseline_anchored and not rule.is_unmarked:
         for entity in scene:
             if entity is not text:
@@ -125,13 +127,31 @@ def symbol_section_preview_png(
 
 def _render_block_png(block, height_px: int, max_width_px: int) -> bytes:
     """Draw all supported editable primitives using one world-to-pixel scale."""
-    padding_px = min(3.0, height_px / 4, max_width_px / 4)
+    stroke_pt = 0.8
+    stroke_radius_px = stroke_pt / 72 * 100 / 2
+    padding_px = min(max(3.0, stroke_radius_px + 1.5), height_px / 4, max_width_px / 4)
     scale = (height_px - 2 * padding_px) / 1.7
     width_px = min(8, max_width_px)
     center_x = center_y = 0.0
     if block is not None:
         bounds = bbox.extents(block)
-        width, height = bounds.size.x, bounds.size.y
+        x0, y0, x1, y1 = bounds.extmin.x, bounds.extmin.y, bounds.extmax.x, bounds.extmax.y
+        for entity in block:
+            if entity.dxftype() != "TEXT":
+                continue
+            glyph_path = text2path.make_path_from_entity(entity)
+            parts = [NumpyPath2d(part) for part in glyph_path.sub_paths()]
+            if not parts:
+                continue
+            glyph_bounds = to_matplotlib_path(
+                parts, detect_holes=False,
+            ).get_extents()
+            values = (glyph_bounds.x0, glyph_bounds.y0, glyph_bounds.x1, glyph_bounds.y1)
+            if not all(math.isfinite(float(value)) for value in values):
+                raise ValueError("Material symbol has invalid visible glyph bounds")
+            x0, y0 = min(x0, glyph_bounds.x0), min(y0, glyph_bounds.y0)
+            x1, y1 = max(x1, glyph_bounds.x1), max(y1, glyph_bounds.y1)
+        width, height = x1 - x0, y1 - y0
         if not all(math.isfinite(value) and value > 0 for value in (width, height)):
             raise ValueError("Material symbol has invalid or empty bounds")
         scale = min(
@@ -140,19 +160,19 @@ def _render_block_png(block, height_px: int, max_width_px: int) -> bytes:
             (max_width_px - 2 * padding_px) / width,
         )
         width_px = min(max_width_px, max(8, math.ceil(width * scale + 2 * padding_px)))
-        center_x, center_y = bounds.center.x, bounds.center.y
+        center_x, center_y = (x0 + x1) / 2, (y0 + y1) / 2
 
     # Do not use pyplot or switch matplotlib's process-wide backend: rendering
     # this thumbnail must not interfere with the GUI or a parallel PDF export.
-    dpi = 100
-    figure = Figure(figsize=(width_px / dpi, height_px / dpi), dpi=dpi, facecolor="white")
+    supersample = 4
+    dpi = 100 * supersample
+    figure = Figure(figsize=(width_px / 100, height_px / 100), dpi=dpi, facecolor="white")
     canvas = FigureCanvasAgg(figure)
     axes = figure.add_axes((0, 0, 1, 1))
     axes.set_axis_off()
     axes.set_aspect("equal", adjustable="box")
     axes.set_xlim(center_x - width_px / (2 * scale), center_x + width_px / (2 * scale))
     axes.set_ylim(center_y - height_px / (2 * scale), center_y + height_px / (2 * scale))
-    stroke_pt = 0.8
 
     try:
         if block is not None:
@@ -192,6 +212,11 @@ def _render_block_png(block, height_px: int, max_width_px: int) -> bytes:
                     raise ValueError(f"Unsupported material symbol entity: {kind}")
         output = BytesIO()
         canvas.print_png(output)
-        return output.getvalue()
+        from PIL import Image
+        output.seek(0)
+        image = Image.open(output).convert("RGB")
+        return_bytes = BytesIO()
+        image.resize((width_px, height_px), Image.Resampling.LANCZOS).save(return_bytes, format="PNG")
+        return return_bytes.getvalue()
     finally:
         figure.clear()

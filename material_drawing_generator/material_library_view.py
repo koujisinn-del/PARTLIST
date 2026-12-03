@@ -9,7 +9,7 @@ from .material_preview import symbol_preview_png
 
 
 class MaterialLibraryView(ttk.Frame):
-    ROW_HEIGHT = 36
+    ROW_HEIGHT = 46
     HEADER_HEIGHT = 30
 
     def __init__(self, parent, library, font_filename: str, tr):
@@ -20,7 +20,7 @@ class MaterialLibraryView(ttk.Frame):
         self._images = {}
         for rule in self.rules:
             if not rule.is_unmarked and rule.block_name not in self._images:
-                png = symbol_preview_png(rule, font_filename, height_px=28, max_width_px=150)
+                png = symbol_preview_png(rule, font_filename, height_px=38, max_width_px=150)
                 self._images[rule.block_name] = tk.PhotoImage(master=self, data=base64.b64encode(png))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)

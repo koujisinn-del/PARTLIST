@@ -369,7 +369,9 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
             if "dwg" in requested:
                 destination_dwg = output_root / f"{base_name}.dwg"
                 staged_dwg = staging / f"{len(generated) + 1:04d}_{base_name}.cad.dwg"
-                converter_messages = convert_dxf_to_dwg(scaled_dxf, staged_dwg)
+                converter_messages = convert_dxf_to_dwg(
+                    scaled_dxf, staged_dwg, diagnostics_directory=output_root / "DWG_diagnostics",
+                )
                 pending_publication.append((staged_dwg, destination_dwg))
                 sheet_result.files["dwg"] = str(destination_dwg)
                 if converter_messages:

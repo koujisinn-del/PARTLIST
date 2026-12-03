@@ -14,7 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from .app_logging import get_logger, log_directory
 from .cad_output_scale import CAD_OUTPUT_SCALES, DEFAULT_CAD_OUTPUT_SCALE, validate_cad_output_scale
 from .table_layout_policy import AUTO_TEXT_SHRINK_STEPS, validate_auto_text_shrink_steps
-from .i18n import translator
+from .i18n import translator, localize_error
 from .models import PreviewCellStyle, PreviewSheet, WorkbookPreview
 from .models import normalized_text
 from .service import generate_drawings, existing_output_files
@@ -378,19 +378,18 @@ class SpreadsheetPreview(ttk.Frame):
 class MaterialDrawingApp:
     def __init__(self, root: tk.Tk, language: str = "zh", material_symbols: bool | None = None):
         self.root = root
+        self.settings = UserSettings.load()
+        if language not in {"zh", "ja"}:
+            language = self.settings.language or "zh"
         self.language = language if language in {"zh", "ja"} else "zh"
         self.tr = translator(self.language)
-        self.settings = UserSettings.load()
         self.template_store = SiteTemplateStore(self.language)
         self._busy = False
         self._thread_results: queue.Queue[tuple[str, object]] = queue.Queue()
 
         requested_template_name = self.settings.active_template_name
         if not requested_template_name or not self.template_store.exists(requested_template_name):
-            template_names = self.template_store.names()
-            requested_template_name = (
-                template_names[0] if template_names else self.template_store.default_name
-            )
+            requested_template_name = self.template_store.default_name
         record = self.template_store.get(requested_template_name)
         if record is None:
             base_template = SiteTemplate.load(default_template_path(self.language))
@@ -440,8 +439,16 @@ class MaterialDrawingApp:
         main.rowconfigure(8, weight=1)
 
         ttk.Label(main, text=self.tr("app_title"), font=("Microsoft YaHei UI", 18, "bold")).grid(
-            row=0, column=0, columnspan=4, sticky="w"
+            row=0, column=0, columnspan=3, sticky="w"
         )
+        self.language_var = tk.StringVar(value=self.tr("language_" + self.language))
+        self.language_combo = ttk.Combobox(
+            main, textvariable=self.language_var,
+            values=(self.tr("language_zh"), self.tr("language_ja")),
+            state="readonly", width=10,
+        )
+        self.language_combo.grid(row=0, column=3, sticky="e")
+        self.language_combo.bind("<<ComboboxSelected>>", self._language_selected)
         ttk.Label(main, text=self.tr("subtitle")).grid(
             row=1, column=0, columnspan=4, sticky="w", pady=(2, 12)
         )
@@ -539,6 +546,37 @@ class MaterialDrawingApp:
             row=row, column=1, columnspan=2, sticky="ew", padx=8
         )
         ttk.Button(parent, text=self.tr("select"), command=command).grid(row=row, column=3)
+
+    def _language_selected(self, _event=None):
+        requested = "ja" if self.language_var.get() == self.tr("language_ja") else "zh"
+        if requested == self.language or self._busy:
+            self.language_var.set(self.tr("language_" + self.language))
+            return
+        # Capture semantic selections before translated display labels change.
+        sort_descending = self.sort_var.get() == self.tr("descending")
+        auto_open = self._selected_auto_open()
+        shrink = self._selected_auto_text_shrink_steps()
+        workbook = self.preview.workbook
+        selected_sheet = self.preview.selected_sheet_name()
+        status = self.tr("selected") if self.excel_var.get().strip() else self.tr("ready")
+        self._save_settings()
+        self.language = requested
+        self.tr = translator(requested)
+        self.settings.language = requested
+        self.template_store = SiteTemplateStore(requested)
+        self.sort_var.set(self.tr("descending") if sort_descending else self.tr("ascending"))
+        self.auto_open_var.set(self.tr("auto_open_" + auto_open))
+        self.auto_text_shrink_var.set(self._auto_text_shrink_label(shrink))
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.root.title(self.tr("app_title"))
+        self._build_ui()
+        self.auto_open_var.set(self.tr("auto_open_" + auto_open))
+        self.auto_text_shrink_var.set(self._auto_text_shrink_label(shrink))
+        self.status_var.set(status)
+        if workbook is not None:
+            self.preview.set_workbook(workbook, selected_sheet)
+        self._save_settings()
 
     def _choose_excel(self):
         selected = filedialog.askopenfilename(
@@ -715,7 +753,7 @@ class MaterialDrawingApp:
         try:
             library = MaterialLibrary.load()
         except ValueError as exc:
-            messagebox.showerror(self.tr("error_title"), str(exc), parent=self.root)
+            messagebox.showerror(self.tr("error_title"), self._error_text(exc), parent=self.root)
             return
         window = tk.Toplevel(self.root)
         window.title(self.tr("material_library"))
@@ -730,7 +768,7 @@ class MaterialDrawingApp:
             legend = MaterialLibraryView(frame, library, _cjk_font_filename(), self.tr)
         except Exception as exc:
             window.destroy()
-            messagebox.showerror(self.tr("error_title"), str(exc), parent=self.root)
+            messagebox.showerror(self.tr("error_title"), self._error_text(exc), parent=self.root)
             return
         legend.pack(fill="both", expand=True)
         ttk.Button(frame, text=self.tr("material_import_symbol"),
@@ -838,7 +876,7 @@ class MaterialDrawingApp:
                 messagebox.showerror(tr("error_title"), tr("material_import_" + exc.code), parent=dialog)
             except Exception as exc:
                 state["rule"] = None
-                messagebox.showerror(tr("error_title"), str(exc), parent=dialog)
+                messagebox.showerror(tr("error_title"), self._error_text(exc), parent=dialog)
         ttk.Button(form, text=tr("material_import_preview_button"), command=load_preview).grid(row=6, column=1, sticky="e", pady=6)
         def save_rule():
             if state["rule"] is None:
@@ -851,7 +889,7 @@ class MaterialDrawingApp:
                 append_custom_rule(state["rule"])
                 MaterialLibrary.load()
             except Exception as exc:
-                messagebox.showerror(tr("error_title"), str(exc), parent=dialog); return
+                messagebox.showerror(tr("error_title"), self._error_text(exc), parent=dialog); return
             dialog.destroy(); library_window.destroy(); self._show_material_library()
         ttk.Button(form, text=tr("material_import_save"), command=save_rule).grid(row=9, column=1, sticky="e", pady=8)
 
@@ -878,6 +916,7 @@ class MaterialDrawingApp:
         state = "disabled" if busy else "normal"
         self.preview_button.configure(state=state)
         self.generate_button.configure(state=state)
+        self.language_combo.configure(state="disabled" if busy else "readonly")
 
     def _run_thread(self, target):
         if self._busy:
@@ -1040,10 +1079,16 @@ class MaterialDrawingApp:
     def _operation_failed(self, error: Exception):
         self._set_busy(False)
         self.status_var.set(self.tr("failed"))
-        message = str(error)
-        if self.language == "ja":
-            message = "処理を完了できませんでした。入力データ・テンプレート・出力先をご確認ください。\n詳細はログフォルダーの記録をご確認ください。\n\n" + str(error)
+        message, detail = localize_error(error, self.language)
+        if detail:
+            message += "\n\n" + self.tr("error_details") + ":\n" + detail
         messagebox.showerror(self.tr("error_title"), message)
+
+    def _error_text(self, error: Exception) -> str:
+        summary, detail = localize_error(error, self.language)
+        if detail:
+            return summary + "\n\n" + self.tr("error_details") + ":\n" + detail
+        return summary
 
     def _open_logs(self):
         os.startfile(log_directory())
@@ -1064,6 +1109,7 @@ class MaterialDrawingApp:
             auto_open=self._selected_auto_open(),
             cad_output_scale=self._safe_cad_output_scale(self.cad_output_scale_var.get()),
             auto_text_shrink_steps=self._selected_auto_text_shrink_steps(),
+            language=self.language,
         )
         try:
             self.settings.save()

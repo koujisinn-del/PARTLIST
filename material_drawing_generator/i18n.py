@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import re
+
 
 TEXT = {
     "zh": {
         "app_title": "部材表图纸生成器",
+        "language": "界面语言",
+        "language_zh": "中文",
+        "language_ja": "日本語",
         "subtitle": "读取 Excel，按每个可见 Sheet 生成 A3 部材表图纸。",
         "excel_file": "Excel 文件",
         "output_folder": "输出文件夹",
@@ -120,6 +125,9 @@ TEXT = {
     },
     "ja": {
         "app_title": "部材表図面生成ツール",
+        "language": "表示言語",
+        "language_zh": "中文",
+        "language_ja": "日本語",
         "subtitle": "Excelを読み込み、表示中の各シートからA3部材表図面を作成します。",
         "excel_file": "Excelファイル",
         "output_folder": "出力フォルダー",
@@ -230,6 +238,18 @@ TEXT = {
         "missing_output": "出力フォルダーを選択してください。",
         "missing_format": "出力形式を1つ以上選択してください。",
         "error_title": "処理できません",
+        "error_summary": "処理を完了できませんでした。入力データ、テンプレート、出力先をご確認ください。",
+        "error_details": "元の診断内容（ログにも記録されています）",
+        "error_excel_headers": "Excelの必須見出しを識別できません。部材名と種類の列見出し、およびテンプレートの別名設定をご確認ください。",
+        "error_section_header": "断面列を識別できません。Excelの断面見出しまたは現場テンプレートの列名別名をご確認ください。",
+        "error_empty_category": "部材データの種類列が空です。梁などの種類を入力してください。",
+        "error_empty_material": "材質が空です。材質記号を使用する場合は、Excelに材質を明示してください。",
+        "error_unknown_material": "材質ライブラリに未登録の材質があります。表記と大文字・小文字を確認し、必要なルールを登録してください。",
+        "error_frame_marker": "現場図枠の位置合わせ文字が不足または重複しています。図枠の文字マーカー設定をご確認ください。",
+        "error_table_fit": "表の内容を図面領域に配置できません。現場テンプレートの表領域、行高、列幅をご確認ください。",
+        "error_overwrite": "同名の出力ファイルがあります。上書き確認を行ってください。",
+        "error_sheet_collision": "複数のワークシート名が同じCAD出力ファイル名になります。シート名を変更してください。",
+        "error_dwg_stage": "DWG変換の{stage}段階で失敗しました。診断フォルダー：{path}",
         "success_title": "作成完了",
         "rows_limited": "プレビューは先頭 {rows} 行、{columns} 列まで表示します。",
         "drawing_list_pending": "今回提出日のセルが未設定のため、Excelの赤色表示は保留しています。",
@@ -245,3 +265,45 @@ def translator(language: str):
         return template.format(**values) if values else template
 
     return tr
+
+
+def localize_error(error: Exception, language: str) -> tuple[str, str]:
+    """Return a user-facing summary and the untouched diagnostic text."""
+    raw = str(error)
+    if language != "ja":
+        return raw, ""
+    tr = translator(language)
+    if getattr(error, "code", None) == "dwg_conversion":
+        stage_value = str(getattr(error, "stage", "unknown"))
+        stage_names = {
+            "prepare": "準備",
+            "encode": "変換",
+            "readback": "再読み込み",
+            "objects": "オブジェクト確認",
+            "integrity": "完全性確認",
+            "warnings": "警告確認",
+            "publish": "出力確認",
+        }
+        stage = stage_names.get(stage_value, stage_value)
+        diagnostic_path = getattr(error, "diagnostics_directory", None)
+        path = str(diagnostic_path) if diagnostic_path else "未作成"
+        summary = tr("error_dwg_stage", stage=stage, path=path)
+        detail = getattr(error, "detail", None) or getattr(error, "rawerrors", None) or raw
+        return summary, str(detail)
+    checks = (
+        ("无法识别部材表的必要表头", "error_excel_headers"),
+        ("没有识别到断面列", "error_section_header"),
+        ("数据行全部为空", "error_empty_category"),
+        ("材质为空，请在 Excel 中填写明确材质", "error_empty_material"),
+        ("未在基础库或自定义材质库中登记", "error_unknown_material"),
+        ("现场图框缺少定位文字", "error_frame_marker"),
+        ("多个候选定位文字同时存在", "error_frame_marker"),
+        ("无法在续表中放入", "error_table_fit"),
+        ("超过固定行高", "error_table_fit"),
+        ("输出文件已存在，需要确认覆盖", "error_overwrite"),
+        ("会生成同名 CAD 文件", "error_sheet_collision"),
+    )
+    for marker, key in checks:
+        if marker in raw:
+            return tr(key), raw
+    return tr("error_summary"), raw

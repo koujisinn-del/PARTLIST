@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,7 +13,7 @@ from material_drawing_generator.material_preview import symbol_preview_png
 from material_drawing_generator.material_symbol_import import (
     append_custom_rule, build_rule, inspect_drawing, STANDARD_CIRCLE_DIAMETER,
 )
-from material_drawing_generator.materials import MaterialLibrary
+from material_drawing_generator.materials import MaterialLibrary, SymbolRule
 from material_drawing_generator.models import SectionRow, SheetData, WorkbookData, group_section_rows
 from material_drawing_generator.template import SiteTemplate, default_template_path
 from material_drawing_generator.drawing import DrawingMetadata, _converter_root, convert_dxf_to_dwg, render_dxf
@@ -50,6 +51,15 @@ class MaterialSymbolImportTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), source_bytes)
             png = symbol_preview_png(rule, _cjk_font_filename(), 120, 240)
             self.assertTrue(png.startswith(b"\x89PNG"))
+            from PIL import Image
+            preview = Image.open(BytesIO(png)).convert("L")
+            self.assertEqual(preview.height, 120)
+            ink = preview.point(lambda value: 255 if value < 240 else 0).getbbox()
+            self.assertIsNotNone(ink)
+            self.assertGreater(ink[0], 0)
+            self.assertGreater(ink[1], 0)
+            self.assertLess(ink[2], preview.width)
+            self.assertLess(ink[3], preview.height)
             append_custom_rule(rule, custom)
             source.unlink()
             library = MaterialLibrary.load(custom_path=custom)
@@ -154,6 +164,21 @@ class MaterialSymbolImportTests(unittest.TestCase):
                 append_custom_rule(rule, custom)
             self.assertEqual(custom.read_bytes(), unknown)
             self.assertNotEqual(before, unknown)
+
+    def test_custom_import_anchor_is_optional_persisted_and_bounds_relative(self):
+        rule = SymbolRule("ANCHOR-QA", geometry=(
+                ("LINE", 0.0, -1.0, 4.0, -1.0),
+                ("LINE", 0.0, 1.0, 4.0, 1.0),
+            ), geometry_bounds=(0.0, -1.0, 4.0, 1.0), symbol_anchor_x=1.25,
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            custom = Path(folder) / "custom.json"
+            append_custom_rule(rule, custom)
+            loaded = MaterialLibrary.load(custom_path=custom).resolve("ANCHOR-QA")
+            geometry = SymbolFactory(_cjk_font_filename()).geometry(loaded)
+            self.assertEqual(loaded.symbol_anchor_x, 1.25)
+            self.assertEqual(geometry.anchor_x, 1.25)
+            self.assertEqual((geometry.left_extent, geometry.right_extent), (1.25, 2.75))
 
     @unittest.skipUnless((_converter_root() / "dwgwrite.exe").is_file(), "LibreDWG writer unavailable")
     def test_imported_arc_symbol_exports_pdf_and_roundtrips_through_dwg(self):

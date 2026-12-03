@@ -112,7 +112,7 @@ class OutputIntegrityTests(unittest.TestCase):
         title_size = next(size for value, size, _ in captures if value == "大梁部材リスト")
         body_sizes = {size for value, size, _ in captures if value != "大梁部材リスト"}
         self.assertEqual(len(body_sizes), 1)
-        self.assertAlmostEqual(title_size, next(iter(body_sizes)) * 1.5)
+        self.assertAlmostEqual(title_size, next(iter(body_sizes)) * 2.25)
         unit = next(height for value, _, height in captures if value == "部件")
         self.assertAlmostEqual(next(h for value, _, h in captures if value == "G1"), unit * 5)
         self.assertTrue(all(abs(h - unit) < 1e-8 for value, _, h in captures if value not in {"G1", "大梁部材リスト"}))

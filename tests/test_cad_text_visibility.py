@@ -125,7 +125,7 @@ class TextVisibilityTests(unittest.TestCase):
                     elif mode == "style":
                         doc.styles.get(text.dxf.style).dxf.font = "txt.shx"
                     elif mode == "layer":
-                        doc.layers.get("TEXT").off()
+                        doc.layers.get(text.dxf.layer).off()
                     elif mode == "width":
                         text.dxf.width = 0.5
                     else:

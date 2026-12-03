@@ -40,6 +40,7 @@ class TableContinuationTests(unittest.TestCase):
         for table, _groups, _size in columns:
             self.assertEqual([column["label"] for column in table["columns"]], [column["label"] for column in first[0]["columns"]])
             self.assertEqual(table["row_height"], 2.5)
+            self.assertGreaterEqual(table["title_height"], _size * 2.25 / 0.55 + 0.6 - 1e-8)
 
     def test_single_oversized_group_splits_in_order_and_repeats_exact_member_name(self):
         sheet = self.make_sheet([("BeamAb", 110, "大梁")])
@@ -123,7 +124,7 @@ class TableContinuationTests(unittest.TestCase):
         self.assertEqual(values.count("G1"), 1)
         self.assertEqual(values.count("G2"), 1)
         self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" not in value}, {1.0})
-        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" in value}, {1.5})
+        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" in value}, {2.25})
 
 
 if __name__ == "__main__":

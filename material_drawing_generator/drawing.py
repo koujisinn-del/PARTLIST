@@ -374,19 +374,9 @@ class CadAdapter:
         self.doc.header["$LIMMIN"] = (0.0, 0.0)
         self.doc.header["$LIMMAX"] = (width_mm, height_mm)
         self.modelspace = self.doc.modelspace()
-        layer_colors = {
-            "ALIGN_A3": 8,
-            "BORDER": 7,
-            "FIXED_INFO": 7,
-            "TABLE_OOBARI": 3,
-            "TABLE_KOBARI": 4,
-            "REVISION": 1,
-            "NOTE_INSERT": 6,
-            "TEXT": 7,
-        }
-        for name, color in layer_colors.items():
-            if name not in self.doc.layers:
-                self.doc.layers.add(name, color=color)
+        self._generated_layers = {}
+        self._generated_layer_prefix = "MDG_OUTPUT"
+        self.generated_text_layer = self._generated_layer("TEXT")
         self.text_style = "MDG_CJK"
         if self.text_style not in self.doc.styles:
             self.doc.styles.add(self.text_style, font=_cjk_font_filename())
@@ -407,6 +397,23 @@ class CadAdapter:
         style.dxf.oblique = 0
         style.dxf.generation_flags = 0
 
+    def _generated_layer(self, requested: str) -> str:
+        """Allocate an isolated output layer without borrowing frame layers."""
+        if requested in self._generated_layers:
+            return self._generated_layers[requested]
+        base = f"{self._generated_layer_prefix}_{requested}"
+        candidate = base
+        suffix = 2
+        while candidate in self.doc.layers:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        self.doc.layers.add(candidate, color=7)
+        self._generated_layers[requested] = candidate
+        return candidate
+
+    def _output_layer(self, requested: str) -> str:
+        return self._generated_layer(str(requested))
+
     def line(self, x1, y1, x2, y2, layer, width=0.25):
         from ezdxf.lldxf.const import VALID_DXF_LINEWEIGHTS
         requested = max(9, round(width * 65))
@@ -414,7 +421,7 @@ class CadAdapter:
         self.modelspace.add_line(
             (float(x1), float(y1)),
             (float(x2), float(y2)),
-            dxfattribs={"layer": layer, "lineweight": lineweight},
+            dxfattribs={"layer": self._output_layer(layer), "lineweight": lineweight, "color": 256},
         )
 
     def rect(self, x1, y1, x2, y2, layer, width=0.25):
@@ -427,7 +434,7 @@ class CadAdapter:
         self.modelspace.add_circle(
             (float(x), float(y)),
             float(radius),
-            dxfattribs={"layer": layer},
+            dxfattribs={"layer": self._output_layer(layer), "color": 256},
         )
 
     def text_box(
@@ -469,7 +476,8 @@ class CadAdapter:
         entity = self.modelspace.add_text(
             text,
             dxfattribs={
-                "layer": layer,
+                "layer": self._output_layer(layer),
+                "color": 256,
                 "style": self.text_style,
                 "height": float(chosen),
                 "insert": (insert_x, (y1 + y2) / 2.0),
@@ -912,7 +920,7 @@ def _draw_table(
         top + 1.0 + float(table.get("title_height", 5.0)),
         str(table["title"]),
         "TEXT",
-        table_font_size * 1.5,
+        table_font_size * 2.25,
         0.65,
         "left",
     )
@@ -1112,7 +1120,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
     available = right - left - gap * (len(tables) - 1)
     preferred_size = float(layout.get("fixed_text_height", 1.0))
     fixed_unit = float(layout.get("fixed_row_height", 2.5))
-    title_height = max(5.0, preferred_size * 1.5 / 0.55 + 0.6)
+    title_height = max(5.0, preferred_size * 2.25 / 0.55 + 0.6)
     if layout_top + 1.0 + title_height > float(template.paper["height"]) - float(template.paper.get("inner_margin", 0.0)) + 1e-8:
         raise TableFitError("表格标题预留空间将超出图纸范围，请调整模板表格顶部位置。")
     if not math.isfinite(fixed_unit) or fixed_unit <= 0 or preferred_size > (fixed_unit - 0.6) * 0.75:
@@ -1412,68 +1420,11 @@ def _write_dwg_compatibility_dxf(source_path: Path, target_path: Path) -> None:
         raise DrawingError(f"创建 DWG 兼容数据失败：{exc}") from exc
 
 
-def convert_dxf_to_dwg(dxf_path: Path, dwg_path: Path) -> list[str]:
-    from .cad_integrity import validate_roundtrip, validate_dwg_resources
-    from .app_logging import get_logger
-
-    converter_root = _converter_root()
-    converter = converter_root / "dwgwrite.exe"
-    if not converter.exists():
-        raise DrawingError("找不到 DWG 转换组件；DXF 和 PDF 仍可正常生成。")
-    dwg_path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="._dwg_check_", dir=dwg_path.parent) as directory:
-        staging = Path(directory)
-        compatibility_path = staging / "input.dxf"
-        candidate = staging / "candidate.dwg"
-        roundtrip = staging / "roundtrip.dxf"
-        raw_objects = staging / "objects.json"
-        _write_dwg_compatibility_dxf(dxf_path, compatibility_path)
-        command = [
-            str(converter),
-            "-y",
-            "--as",
-            "r2000",
-            "-I",
-            "DXF",
-            "-o",
-            str(candidate),
-            str(compatibility_path),
-        ]
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=60,
-        )
-        details = (result.stdout + "\n" + result.stderr).strip()
-        get_logger().info("DWG 编码检查：%s", details)
-        if (result.returncode or not candidate.exists() or candidate.stat().st_size < 1000
-                or re.search(r"\b(error|warning)\b", details, re.I)):
-            raise DrawingError(f"DWG 转换未通过检查，已保留 DXF：{details[-1200:]}")
-        readback = subprocess.run(
-            [str(converter_root / "dwg2dxf.exe"), "-y", "-o", str(roundtrip), str(candidate)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-        )
-        read_messages = readback.stdout + "\n" + readback.stderr
-        get_logger().info("DWG 回读检查：%s", read_messages)
-        if readback.returncode or re.search(r"\b(error|warning)\b", read_messages, re.I):
-            raise DrawingError("DWG 回读失败，未交付可能需要修复的 DWG：" + read_messages[-1000:])
-        try:
-            checked = validate_roundtrip(compatibility_path, roundtrip)
-            raw = subprocess.run(
-                [str(converter_root / "dwgread.exe"), "-O", "JSON", "-o", str(raw_objects), str(candidate)],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-            )
-            if raw.returncode or re.search(r"\b(error|warning)\b", raw.stdout + raw.stderr, re.I):
-                raise ValueError("DWG 对象引用检查失败：" + (raw.stdout + raw.stderr)[-1000:])
-            checked.update(validate_dwg_resources(raw_objects))
-        except Exception as exc:
-            raise DrawingError(f"DWG 完整性检查失败，已保留 DXF：{exc}") from exc
-        get_logger().info("DWG 文字/对象回读对账通过：%s", checked)
-        candidate.replace(dwg_path)
-    return []
+def convert_dxf_to_dwg(dxf_path: Path, dwg_path: Path,
+                       diagnostics_directory: Path | None = None) -> list[str]:
+    from .dwg_conversion import convert
+    return convert(dxf_path, dwg_path, _converter_root(), _write_dwg_compatibility_dxf,
+                   DrawingError, diagnostics_directory)
 
 
 def safe_filename(value: str) -> str:

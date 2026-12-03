@@ -53,6 +53,7 @@ class SymbolRule:
     geometry: tuple[tuple, ...] = ()
     geometry_bounds: tuple[float, float, float, float] = ()
     baseline_text_index: int | None = None
+    symbol_anchor_x: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.material, str) or not material_lookup_key(self.material):
@@ -105,10 +106,17 @@ class SymbolRule:
                     raise ValueError(f"材质“{self.material}”的基线文字字高必须归一为 1。")
                 if not math.isclose(reference[5] % 360, 0.0, abs_tol=1e-9):
                     raise ValueError(f"材质“{self.material}”的基线文字必须水平旋转 0 度。")
+            if self.symbol_anchor_x is not None:
+                if (type(self.symbol_anchor_x) not in (int, float)
+                        or not math.isfinite(self.symbol_anchor_x)
+                        or not self.geometry_bounds[0] <= self.symbol_anchor_x <= self.geometry_bounds[2]):
+                    raise ValueError(f"材质“{self.material}”的图形中心锚点无效或超出图形边界。")
         elif self.geometry_bounds:
             raise ValueError(f"材质“{self.material}”的图形边界缺少图元。")
         elif self.baseline_text_index is not None:
             raise ValueError(f"材质“{self.material}”的基线文字锚点只能用于导入几何。")
+        elif self.symbol_anchor_x is not None:
+            raise ValueError(f"材质“{self.material}”的图形中心锚点只能用于导入几何。")
 
     @property
     def is_unmarked(self) -> bool:
@@ -122,6 +130,8 @@ class SymbolRule:
             identity.extend((self.geometry, self.geometry_bounds))
             if self.baseline_text_index is not None:
                 identity.append(("baseline_text_index", self.baseline_text_index))
+            if self.symbol_anchor_x is not None:
+                identity.append(("symbol_anchor_x", self.symbol_anchor_x))
         geometry = json.dumps(identity, ensure_ascii=True, separators=(",", ":"))
         return "MDG_MAT_" + hashlib.sha256(geometry.encode("ascii")).hexdigest()[:20].upper()
 
@@ -138,6 +148,8 @@ class SymbolRule:
             result["geometry_bounds"] = list(self.geometry_bounds)
             if self.baseline_text_index is not None:
                 result["baseline_text_index"] = self.baseline_text_index
+            if self.symbol_anchor_x is not None:
+                result["symbol_anchor_x"] = self.symbol_anchor_x
         return result
 
 
@@ -158,7 +170,7 @@ def _read_rules(path: Path) -> tuple[SymbolRule, ...]:
         raise ValueError(f"材质库 {path} 的 symbols 必须是列表。")
     result = []
     for index, record in enumerate(records, start=1):
-        if not isinstance(record, dict) or set(record) - {"material", "aliases", "prefix", "inner", "shape", "geometry", "geometry_bounds", "baseline_text_index"}:
+        if not isinstance(record, dict) or set(record) - {"material", "aliases", "prefix", "inner", "shape", "geometry", "geometry_bounds", "baseline_text_index", "symbol_anchor_x"}:
             raise ValueError(f"材质库 {path} 的第 {index} 条规则格式错误或包含未识别配置项。")
         if "material" not in record or "shape" not in record:
             raise ValueError(f"材质库 {path} 的第 {index} 条规则缺少 material 或 shape。")
@@ -179,6 +191,7 @@ def _read_rules(path: Path) -> tuple[SymbolRule, ...]:
                 geometry=tuple(tuple(item) if isinstance(item, list) else item for item in geometry_raw),
                 geometry_bounds=tuple(bounds_raw),
                 baseline_text_index=record.get("baseline_text_index"),
+                symbol_anchor_x=record.get("symbol_anchor_x"),
             ))
         except ValueError as exc:
             raise ValueError(f"材质库 {path} 的第 {index} 条规则无效：{exc}") from exc

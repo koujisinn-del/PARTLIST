@@ -26,6 +26,7 @@ class UserSettings:
     auto_open: str = "none"
     cad_output_scale: int = DEFAULT_CAD_OUTPUT_SCALE
     auto_text_shrink_steps: int = 0
+    language: str = ""
 
     @classmethod
     def path(cls) -> Path:
