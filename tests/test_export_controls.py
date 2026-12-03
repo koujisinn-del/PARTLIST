@@ -59,7 +59,9 @@ class ExportControlsTests(unittest.TestCase):
             "material_drawing_generator.service.read_workbook", return_value=workbook,
         ):
             output = Path(directory)
-            paths = [output / "2F.dxf", output / "synthetic_图纸.pdf", output / "生成报告.json"]
+            paths = [output / "2F.dxf", output / "synthetic_图纸.pdf"]
+            old_report = output / "生成报告.json"
+            old_report.write_bytes(b"previous report")
             for path in paths:
                 path.write_bytes(b"previous delivery")
             self.assertEqual(set(existing_output_files("synthetic.xlsx", output, template, {"pdf", "dxf"}, workbook)), set(paths))
@@ -73,6 +75,8 @@ class ExportControlsTests(unittest.TestCase):
                 result = generate_drawings("synthetic.xlsx", output, template, {"pdf", "dxf"}, overwrite_paths=set(paths))
             self.assertTrue(Path(result.pdf_path).read_bytes().startswith(b"%PDF"))
             self.assertNotEqual(paths[0].read_bytes(), b"previous delivery")
+            self.assertEqual(result.report_path, "")
+            self.assertEqual(old_report.read_bytes(), b"previous report")
 
     def test_new_unapproved_output_appearing_during_render_blocks_whole_batch(self):
         from material_drawing_generator import service
@@ -119,15 +123,37 @@ class ExportControlsTests(unittest.TestCase):
             try:
                 app = MaterialDrawingApp(root)
                 request = {"plans": [("2F", ["小梁"])], "existing_outputs": [Path(directory) / "2F.dwg"]}
-                with patch("material_drawing_generator.gui.messagebox.askyesno", side_effect=[True, False]), patch.object(
+                with patch("material_drawing_generator.gui.messagebox.askyesno", side_effect=[True, False]) as confirmation, patch.object(
                     app, "_run_thread",
                 ) as generation, patch("material_drawing_generator.gui.open_generated_files") as opening:
                     app._confirm_generation(request)
                 generation.assert_not_called()
                 opening.assert_not_called()
                 self.assertEqual(app.status_var.get(), app.tr("generation_cancelled"))
+                message = confirmation.call_args_list[1].args[1]
+                self.assertIn("2F.dwg", message)
+                self.assertNotIn(directory, message)
             finally:
                 root.destroy()
+
+    def test_report_is_opt_in_and_its_overwrite_still_requires_consent(self):
+        template = SiteTemplate.load(default_template_path())
+        workbook = workbook_data()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "material_drawing_generator.service.read_workbook", return_value=workbook,
+        ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
+            output = Path(directory)
+            first = generate_drawings("synthetic.xlsx", output, template, {"dxf"})
+            self.assertEqual(first.report_path, "")
+            self.assertFalse((output / "生成报告.json").exists())
+            targets = existing_output_files("synthetic.xlsx", output, template, {"dxf"}, workbook, write_report=True)
+            second = generate_drawings("synthetic.xlsx", output, template, {"dxf"}, write_report=True, overwrite_paths=set(targets))
+            report = Path(second.report_path)
+            self.assertTrue(report.is_file())
+            with self.assertRaises(OutputOverwriteRequired) as failure:
+                generate_drawings("synthetic.xlsx", output, template, {"dxf"}, write_report=True, overwrite_paths={output / "2F.dxf"})
+            self.assertEqual(failure.exception.paths, [report])
+            self.assertNotIn(str(output), str(failure.exception))
 
 
 if __name__ == "__main__":

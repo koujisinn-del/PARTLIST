@@ -214,7 +214,7 @@ class GenerationInputGuardsTests(unittest.TestCase):
             write_xlsx(workbook, [("BeamA", one_sheet_rows("BCR295", "H-100")), ("BeamB", one_sheet_rows("SS400", "C-200"))])
             before = hashlib.sha256(workbook.read_bytes()).hexdigest()
             output = root / "safe-output"
-            result = generate_drawings(workbook, output, template, {"pdf", "dxf"}, cad_output_scale=300)
+            result = generate_drawings(workbook, output, template, {"pdf", "dxf"}, cad_output_scale=300, write_report=True)
             self.assertEqual({sheet.name for sheet in result.sheets}, {"BeamA", "BeamB"})
             report = json.loads(Path(result.report_path).read_text(encoding="utf-8"))
             self.assertEqual(len(report["pdf_pages"]), 2)

@@ -41,11 +41,12 @@ def _preflight_output_targets(
     template: SiteTemplate,
     requested: set[str],
     workbook: WorkbookData,
+    write_report: bool = False,
 ) -> list[Path]:
     """Reject colliding CAD names and destinations that would replace inputs."""
     output_root = Path(output_directory).resolve()
     cad_requested = bool({"dxf", "dwg"}.intersection(requested))
-    destinations = [output_root / "生成报告.json"]
+    destinations = [output_root / "生成报告.json"] if write_report else []
     if "pdf" in requested:
         destinations.append(output_root / f"{safe_filename(Path(excel_path).stem)}_图纸.pdf")
     names: dict[str, str] = {}
@@ -86,12 +87,12 @@ def _preflight_output_targets(
 class OutputOverwriteRequired(ValueError):
     def __init__(self, paths: list[Path]):
         self.paths = paths
-        super().__init__("输出文件已存在，需要确认覆盖：\n" + "\n".join(str(path) for path in paths))
+        super().__init__("输出文件已存在，需要确认覆盖：\n" + "\n".join(path.name for path in paths))
 
 
-def existing_output_files(excel_path, output_directory, template, formats, workbook) -> list[Path]:
+def existing_output_files(excel_path, output_directory, template, formats, workbook, *, write_report=False) -> list[Path]:
     """List the exact batch targets before the GUI asks for overwrite consent."""
-    targets = _preflight_output_targets(excel_path, output_directory, template, set(formats), workbook)
+    targets = _preflight_output_targets(excel_path, output_directory, template, set(formats), workbook, write_report)
     return [path for path in targets if path.exists()]
 
 
@@ -195,6 +196,7 @@ def generate_drawings(
     cad_output_scale: int | None = None,
     auto_text_shrink_steps: int | None = None,
     overwrite_paths: set[str | Path] | None = None,
+    write_report: bool = False,
 ) -> GenerationResult:
     configured_cad_scale = template.data.get("cad_output_scale", DEFAULT_CAD_OUTPUT_SCALE)
     selected_cad_scale = validate_cad_output_scale(
@@ -223,7 +225,7 @@ def generate_drawings(
         raise ValueError("当前程序目录缺少 DWG 转换组件，请补齐组件后生成 DWG；PDF/DXF 可独立使用。尚未开始生成或修改 Excel。")
     workbook = read_workbook(excel_path, template, descending=descending)
     output_root = Path(output_directory).resolve()
-    targets = _preflight_output_targets(excel_path, output_root, template, requested, workbook)
+    targets = _preflight_output_targets(excel_path, output_root, template, requested, workbook, write_report)
     approved_paths = set(overwrite_paths or ())
     _check_output_approval(targets, approved_paths)
     for sheet in workbook.sheets:
@@ -265,14 +267,14 @@ def generate_drawings(
         return _generate_files(
             excel_path, output_root, template, requested, workbook, highlight_result,
             version, drawing_date, revision_dates, Path(staging), material_plans,
-            selected_cad_scale, table_layout_results, approved_paths,
+            selected_cad_scale, table_layout_results, approved_paths, write_report,
         )
 
 
 def _generate_files(excel_path, output_root, template, requested, workbook, highlight_result,
                     version, drawing_date, revision_dates, staging, material_plans=None,
                     cad_output_scale=DEFAULT_CAD_OUTPUT_SCALE, table_layout_results=None,
-                    approved_paths=()) -> GenerationResult:
+                    approved_paths=(), write_report=False) -> GenerationResult:
     table_layout_results = table_layout_results or {}
     material_reports = {}
     pending_publication = []
@@ -404,7 +406,7 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
             sheet_result.output_rows,
             ",".join(sorted(sheet_result.files)),
         )
-    report_path = output_root / "生成报告.json"
+    report_path = output_root / "生成报告.json" if write_report else None
     if book is not None:
         book.save()
         pending_publication.append((book.path, combined_path))
@@ -423,23 +425,24 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
             "requested_max_steps": int(template.data.get("dynamic_table_layout", {}).get("auto_text_shrink_steps", 0)),
             "sheets": table_layout_results,
         },
-    }
-    staged_report = staging / "report.json"
-    staged_report.write_text(
-        json.dumps(report_payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    pending_publication.append((staged_report, report_path))
+    } if write_report else None
+    if write_report:
+        staged_report = staging / "report.json"
+        staged_report.write_text(
+            json.dumps(report_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        pending_publication.append((staged_report, report_path))
     # Recheck the complete batch: files may have appeared since confirmation.
     _check_output_approval([destination for _, destination in pending_publication], approved_paths)
     for staged, destination in pending_publication:
         staged.replace(destination)
-    logger.info("全部生成完成：%d 张，报告=%s", len(generated), report_path)
+    logger.info("全部生成完成：%d 张，报告=%s", len(generated), report_path or "未启用")
     return GenerationResult(
         source_excel=str(Path(excel_path).resolve()),
         template=template.name,
         sheets=generated,
-        report_path=str(report_path),
+        report_path=str(report_path) if report_path is not None else "",
         skipped_sheets=workbook.skipped_sheets,
         pdf_path=str(combined_path) if book is not None else "",
     )

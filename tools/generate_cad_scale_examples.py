@@ -49,7 +49,7 @@ def main() -> None:
     template.data["material_symbols"] = {"enabled": True}
     report = []
     for scale in (100, 150, 200):
-        result = generate_drawings(source, OUT / str(scale), template, {"pdf", "dxf", "dwg"}, drawing_date="2026-10-27", cad_output_scale=scale)
+        result = generate_drawings(source, OUT / str(scale), template, {"pdf", "dxf", "dwg"}, drawing_date="2026-10-27", cad_output_scale=scale, write_report=True)
         assert result.sheets[0].input_rows == result.sheets[0].output_rows == 100
         report.append({"cad_scale": scale, "rows": 100, "report": str(Path(result.report_path).relative_to(OUT))})
     assert before == [hashlib.sha256(path.read_bytes()).hexdigest() for path in protected]

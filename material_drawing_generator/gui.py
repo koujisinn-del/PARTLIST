@@ -1027,7 +1027,7 @@ class MaterialDrawingApp:
         existing = request["existing_outputs"]
         if existing and not messagebox.askyesno(
             self.tr("overwrite_title"),
-            self.tr("overwrite_message", files="\n".join(str(path) for path in existing)),
+            self.tr("overwrite_message", files="\n".join(path.name for path in existing)),
             parent=self.root,
         ):
             self.status_var.set(self.tr("generation_cancelled"))

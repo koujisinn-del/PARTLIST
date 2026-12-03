@@ -56,7 +56,7 @@ def main():
         ("2Fリスト", rows),
     ])
     template = SiteTemplate.load(default_template_path("ja")).with_frame_dwg(frame_path)
-    result = generate_drawings(workbook, out, template, set(args.formats.split(",")), cad_output_scale=150)
+    result = generate_drawings(workbook, out, template, set(args.formats.split(",")), cad_output_scale=150, write_report=True)
     print(result.pdf_path)
     print(result.report_path)
     for sheet in result.sheets:

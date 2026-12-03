@@ -257,7 +257,7 @@ class MaterialOutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch("material_drawing_generator.service.read_workbook", return_value=WorkbookData("synthetic.xlsx", [sheet])):
-                result = generate_drawings("synthetic.xlsx", root / "output", self.template(), {"dxf", "pdf"})
+                result = generate_drawings("synthetic.xlsx", root / "output", self.template(), {"dxf", "pdf"}, write_report=True)
             report = json.loads(Path(result.report_path).read_text(encoding="utf-8"))
             self.assertEqual(report["material_symbols"][sheet.name]["verified_rows"], 16)
             self.assertTrue(Path(result.pdf_path).is_file())
@@ -290,7 +290,7 @@ class MaterialOutputTests(unittest.TestCase):
                 archive.writestr('xl/worksheets/sheet1.xml', sheet_xml)
                 archive.writestr('xl/worksheets/sheet2.xml', sheet_xml)
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
-            result = generate_drawings(source, root / 'result', self.template(), {'pdf', 'dxf'})
+            result = generate_drawings(source, root / 'result', self.template(), {'pdf', 'dxf'}, write_report=True)
             self.assertEqual(len(result.sheets), 2)
             self.assertEqual([s.output_rows for s in result.sheets], [2, 2])
             self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)

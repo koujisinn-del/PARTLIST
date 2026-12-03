@@ -227,7 +227,7 @@ class CadOutputScaleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch(
             "material_drawing_generator.service.read_workbook", return_value=workbook
         ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
-            result = generate_drawings("synthetic.xlsx", Path(directory) / "output", template, {"pdf", "dxf"})
+            result = generate_drawings("synthetic.xlsx", Path(directory) / "output", template, {"pdf", "dxf"}, write_report=True)
             generated = result.sheets[0]
             doc = ezdxf.readfile(generated.files["dxf"])
             report = json.loads(Path(result.report_path).read_text(encoding="utf-8"))

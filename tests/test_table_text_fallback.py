@@ -210,7 +210,7 @@ class TableTextFallbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch(
             "material_drawing_generator.service.read_workbook", return_value=workbook
         ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
-            result = generate_drawings("synthetic.xlsx", Path(directory) / "out", template, {"pdf", "dxf"}, cad_output_scale=150)
+            result = generate_drawings("synthetic.xlsx", Path(directory) / "out", template, {"pdf", "dxf"}, cad_output_scale=150, write_report=True)
             generated = result.sheets[0]
             self.assertEqual(generated.table_layout["actual_steps"], 1)
             self.assertTrue(generated.warnings)
@@ -299,7 +299,7 @@ class TableTextFallbackTests(unittest.TestCase):
             "material_drawing_generator.service.read_workbook", return_value=workbook
         ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
             result = generate_drawings(
-                "synthetic.xlsx", Path(directory) / "out", template, {"pdf", "dxf", "dwg"}, cad_output_scale=150
+                "synthetic.xlsx", Path(directory) / "out", template, {"pdf", "dxf", "dwg"}, cad_output_scale=150, write_report=True
             )
             generated = result.sheets[0]
             self.assertEqual(generated.output_rows, 100)
