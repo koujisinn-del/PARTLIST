@@ -273,6 +273,8 @@ def localize_error(error: Exception, language: str) -> tuple[str, str]:
     if language != "ja":
         return raw, ""
     tr = translator(language)
+    if getattr(error, "code", None) == "site_template_store_invalid":
+        return "現場テンプレート庫を読み込めません。元ファイルは保持されています。バックアップから復元するか、ファイル名を変更してから再起動してください。", raw
     if getattr(error, "code", None) == "dwg_conversion":
         stage_value = str(getattr(error, "stage", "unknown"))
         stage_names = {

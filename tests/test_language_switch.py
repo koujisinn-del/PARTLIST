@@ -8,10 +8,26 @@ from unittest.mock import patch
 
 from material_drawing_generator.i18n import TEXT, localize_error, translator
 from material_drawing_generator.settings import UserSettings
-from material_drawing_generator.site_template_store import SiteTemplateStore
+from material_drawing_generator.site_template_store import SiteTemplateStore, SiteTemplateStoreError
 
 
 class LanguagePresentationTests(unittest.TestCase):
+    def test_settings_load_uses_defaults_for_non_object_json_roots(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "material_drawing_generator.settings.app_data_root", return_value=Path(directory)
+        ), patch("material_drawing_generator.settings.dwg_tools_available", return_value=False):
+            settings_path = Path(directory) / "settings.json"
+            for payload in ('["language"]', "null", '"language"', "42", "true"):
+                with self.subTest(payload=payload):
+                    settings_path.write_text(payload, encoding="utf-8")
+                    settings = UserSettings.load()
+                    self.assertEqual(settings, UserSettings())
+
+            settings_path.write_text('{"excel_path":"legacy.xlsx","language":"ja"}', encoding="utf-8")
+            settings = UserSettings.load()
+            self.assertEqual(settings.excel_path, "legacy.xlsx")
+            self.assertEqual(settings.language, "ja")
+
     def test_japanese_has_translation_for_every_ui_key(self):
         self.assertEqual(set(TEXT["zh"]) - set(TEXT["ja"]), set())
         self.assertEqual(translator("ja")("language"), "表示言語")
@@ -21,6 +37,12 @@ class LanguagePresentationTests(unittest.TestCase):
         summary, detail = localize_error(ValueError(raw), "ja")
         self.assertIn("必須見出し", summary)
         self.assertEqual(detail, raw)
+
+    def test_invalid_site_store_gets_japanese_summary_and_keeps_path_diagnostic(self):
+        error = SiteTemplateStore._invalid_primary_store(Path("C:/app/site_templates.json"), "invalid JSON")
+        summary, detail = localize_error(error, "ja")
+        self.assertIn("現場テンプレート庫", summary)
+        self.assertIn(str(Path("C:/app/site_templates.json")), detail)
 
     def test_legacy_site_stores_are_merged_into_shared_store(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -111,6 +133,46 @@ class LanguagePresentationTests(unittest.TestCase):
                 self.assertEqual(SiteTemplateStore("ja")._records, first._records)
             for lang in ("zh", "ja"):
                 self.assertEqual((root / f"site_templates_{lang}.json").read_bytes(), legacy_bytes[lang])
+
+    def test_invalid_primary_site_store_fails_without_changing_original(self):
+        invalid_payloads = (
+            "{broken",
+            "[]",
+            '{"templates": []}',
+            '{"templates": {"broken": []}}',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, payload in enumerate(invalid_payloads):
+                with self.subTest(payload=payload):
+                    primary = root / f"site_templates_{index}.json"
+                    primary.write_text(payload, encoding="utf-8")
+                    original = primary.read_bytes()
+                    with self.assertRaises(SiteTemplateStoreError) as raised:
+                        SiteTemplateStore("ja", path=primary)
+                    self.assertIn(str(primary), str(raised.exception))
+                    self.assertIn("原文件已保留", str(raised.exception))
+                    self.assertEqual(primary.read_bytes(), original)
+
+    def test_unreadable_primary_site_store_fails_but_bad_legacy_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            primary = root / "site_templates.json"
+            primary.write_text('{"templates":{"kept":{"layout":{},"ui":{}}}}', encoding="utf-8")
+            (root / "site_templates_ja.json").write_text("{bad", encoding="utf-8")
+            with patch("material_drawing_generator.site_template_store.app_data_root", return_value=root):
+                store = SiteTemplateStore("ja")
+                self.assertTrue(store.exists("kept"))
+
+            primary.write_text('{"templates":{}}', encoding="utf-8")
+            original = primary.read_bytes()
+            with patch("material_drawing_generator.site_template_store.app_data_root", return_value=root), patch.object(
+                Path, "read_text", side_effect=OSError("access denied")
+            ):
+                with self.assertRaises(SiteTemplateStoreError) as raised:
+                    SiteTemplateStore("ja", path=primary)
+                self.assertIn(str(primary), str(raised.exception))
+            self.assertEqual(primary.read_bytes(), original)
 
 
 if __name__ == "__main__":

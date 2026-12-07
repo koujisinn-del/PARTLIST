@@ -41,6 +41,8 @@ class UserSettings:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return cls()
+        if not isinstance(payload, dict):
+            return cls()
         allowed = cls.__dataclass_fields__.keys()
         return cls(**{key: payload[key] for key in allowed if key in payload})
 

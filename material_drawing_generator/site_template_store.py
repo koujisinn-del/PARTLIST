@@ -70,9 +70,20 @@ class SiteTemplateStore:
                 continue
             try:
                 payload = json.loads(source.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                if source == self.path:
+                    raise self._invalid_primary_store(source, str(exc)) from exc
                 continue
-            stored = payload.get("templates", {}) if isinstance(payload, dict) else {}
+            if source == self.path:
+                if not isinstance(payload, dict):
+                    raise self._invalid_primary_store(source, "文件根节点必须是 JSON 对象。")
+                stored = payload.get("templates")
+                if not isinstance(stored, dict):
+                    raise self._invalid_primary_store(source, "templates 必须是 JSON 对象。")
+                if any(not isinstance(name, str) or not isinstance(record, dict) for name, record in stored.items()):
+                    raise self._invalid_primary_store(source, "templates 中每项都必须是名称对应的 JSON 对象。")
+            else:
+                stored = payload.get("templates", {}) if isinstance(payload, dict) else {}
             if isinstance(stored, dict):
                 for name, record in stored.items():
                     if isinstance(name, str) and isinstance(record, dict):
@@ -90,6 +101,15 @@ class SiteTemplateStore:
         records.setdefault("默认现场", self._default_record_for("zh"))
         records.setdefault("標準現場", self._default_record_for("ja"))
         return records
+
+    @staticmethod
+    def _invalid_primary_store(path: Path, reason: str) -> SiteTemplateStoreError:
+        error = SiteTemplateStoreError(
+            f"无法读取现场模板库：{path}\n原因：{reason}\n"
+            "原文件已保留。请从备份恢复，或先将该文件改名后再启动；请勿直接覆盖原文件。"
+        )
+        error.code = "site_template_store_invalid"
+        return error
 
     def _default_record_for(self, language: str) -> dict[str, Any]:
         current = self.language
