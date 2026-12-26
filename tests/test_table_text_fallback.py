@@ -101,6 +101,7 @@ class TableTextFallbackTests(unittest.TestCase):
         tables = _prepare_tables(sheet, self.template)
         self.assertEqual({table["text_shrink_steps"] for table, _, _ in tables}, {1})
         self.assertAlmostEqual(tables[0][2], 1.17)
+        self.assertAlmostEqual(tables[0][0]["title_text_height"], 2.25 * 0.9)
         self.assertAlmostEqual(tables[0][0]["row_height"], 3.15)
         self.assertEqual(self.template.data["dynamic_table_layout"]["fixed_text_height"], 1.3)
         self.assertEqual(self.template.data["dynamic_table_layout"]["fixed_row_height"], 3.5)

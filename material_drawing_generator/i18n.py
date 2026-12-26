@@ -269,6 +269,29 @@ def translator(language: str):
     return tr
 
 
+def rgb_diagnostic(objects: list[dict], language: str) -> str:
+    ja = language == "ja"
+    lines = [
+        (f"RGB 指定のオブジェクトが {len(objects)} 件あります。R2000 形式では色を保持できないため、DWG 変換を停止しました。"
+         if ja else f"发现 {len(objects)} 个 RGB 真彩色对象。R2000 无法保留原色，已停止 DWG 转换。"),
+        ("ハンドルは診断用 source.dxf のものです。" if ja else "以下句柄对应诊断文件 source.dxf。"),
+    ]
+    for item in objects[:8]:
+        parts = [item["type"], ("ハンドル " if ja else "句柄 ") + str(item["handle"])]
+        if item["layer"]:
+            parts.append(("画層 " if ja else "图层 ") + item["layer"])
+        if item["block"] and item["block"].lower() != "*model_space":
+            parts.append(("ブロック " if ja else "块 ") + item["block"])
+        parts.append("RGB(" + ", ".join(map(str, item["rgb"])) + ")")
+        lines.append("  ·  ".join(parts))
+    if len(objects) > 8:
+        lines.append("全件は diagnostics.json の rgb_objects を参照してください。" if ja
+                     else "完整清单见 diagnostics.json 中的 rgb_objects。")
+    lines.append("図枠のコピーで該当箇所の色を確認してください。原色を維持する場合は DXF を使用してください。" if ja
+                 else "请在图框副本中核对上述对象。需要保留原色时可单独导出 DXF。")
+    return "\n".join(lines)
+
+
 def localize_error(error: Exception, language: str) -> tuple[str, str]:
     """Return a user-facing summary and the untouched diagnostic text."""
     raw = str(error)
@@ -292,6 +315,8 @@ def localize_error(error: Exception, language: str) -> tuple[str, str]:
         diagnostic_path = getattr(error, "diagnostics_directory", None)
         path = str(diagnostic_path) if diagnostic_path else "未作成"
         summary = tr("error_dwg_stage", stage=stage, path=path)
+        if getattr(error, "rgb_objects", None):
+            return rgb_diagnostic(error.rgb_objects, language) + "\n\n" + summary, ""
         detail = getattr(error, "detail", None) or getattr(error, "rawerrors", None) or raw
         return summary, str(detail)
     checks = (

@@ -62,6 +62,28 @@ class _StageFailure(Exception):
         super().__init__(detail)
 
 
+def _rgb_objects(document) -> list[dict]:
+    """Identify exact objects in the retained source.dxf, before handle remapping."""
+    from ezdxf.colors import int2rgb
+
+    objects = []
+    for entity in document.entitydb.values():
+        if not entity.is_alive or not entity.dxf.hasattr("true_color"):
+            continue
+        kind = entity.dxftype()
+        # The inactive SUN is lighting metadata omitted by the R2000 writer.
+        if kind == "SUN" and entity.dxf.status == 0:
+            continue
+        owner = document.entitydb.get(entity.dxf.owner)
+        block = owner.dxf.name if owner is not None and owner.dxftype() == "BLOCK_RECORD" else ""
+        objects.append({
+            "type": kind, "handle": entity.dxf.handle,
+            "layer": entity.dxf.name if kind == "LAYER" else getattr(entity.dxf, "layer", ""),
+            "block": block, "rgb": list(int2rgb(entity.dxf.true_color)),
+        })
+    return objects
+
+
 def _save_failure(preferred: Path | None, state: dict, files: dict[str, Path]) -> Path:
     roots = [preferred] if preferred is not None else []
     try:
@@ -166,19 +188,11 @@ def convert(dxf_path: Path, dwg_path: Path, converter_root: Path, compatibility_
                 # drops RGB true colors before readback can detect the loss.
                 import ezdxf
                 source_document = ezdxf.readfile(dxf_path)
-                # A disabled SUN stores a lighting colour, not a plotted
-                # colour. The R2000 writer already omits this metadata.
-                rgb_entities = [
-                    entity for entity in source_document.entitydb.values()
-                    if entity.is_alive and entity.dxf.hasattr("true_color")
-                    and not (entity.dxftype() == "SUN" and entity.dxf.status == 0)
-                ]
-                if rgb_entities:
-                    raise _StageFailure(
-                        "prepare", "图框含 RGB 真彩色，当前 DWG 转换组件仅支持 R2000，"
-                        "无法保留真彩色，已停止 DWG 转换。DXF 保留原色，PDF 为黑白。"
-                        f"涉及 {len(rgb_entities)} 个图元或图层。",
-                    )
+                rgb_objects = _rgb_objects(source_document)
+                if rgb_objects:
+                    from .i18n import rgb_diagnostic
+                    state["rgb_objects"] = rgb_objects
+                    raise _StageFailure("prepare", rgb_diagnostic(rgb_objects, "zh"))
                 compatibility_writer(dxf_path, compatibility)
                 run("encode", [str(converter_root / "dwgwrite.exe"), "-y", "--as", "r2000", "-I", "DXF",
                                "-o", str(candidate), str(compatibility)])
@@ -214,6 +228,8 @@ def convert(dxf_path: Path, dwg_path: Path, converter_root: Path, compatibility_
                 error.code = "dwg_conversion"
                 error.stage = stage
                 error.detail = str(exc)
+                if "rgb_objects" in state:
+                    error.rgb_objects = state["rgb_objects"]
                 error.diagnostics_directory = diagnostic_path
                 raise error from exc
     except error_type:

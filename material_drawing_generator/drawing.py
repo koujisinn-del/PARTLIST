@@ -22,6 +22,9 @@ from .runtime_paths import resource_root
 from .runtime_paths import app_data_root
 
 
+TABLE_TITLE_HEIGHT = 2.25  # A3 text height, independent of the body font.
+
+
 def _converter_root() -> Path:
     updated = resource_root() / "libredwg-0.14.8594-win64"
     return updated if updated.exists() else resource_root() / "libredwg-0.14-win64"
@@ -978,7 +981,7 @@ def _draw_table(
         top + 1.0 + float(table.get("title_height", 5.0)),
         str(table["title"]),
         "TEXT",
-        table_font_size * 2.25,
+        table["title_text_height"],
         0.65,
         "left",
     )
@@ -1178,7 +1181,8 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
     available = right - left - gap * (len(tables) - 1)
     preferred_size = float(layout.get("fixed_text_height", DEFAULT_TEXT_HEIGHT))
     fixed_unit = float(layout.get("fixed_row_height", DEFAULT_ROW_HEIGHT))
-    title_height = max(5.0, preferred_size * 2.25 / 0.55 + 0.6)
+    title_text_height = TABLE_TITLE_HEIGHT * float(layout.get("_auto_text_shrink_factor", 1.0))
+    title_height = max(5.0, title_text_height / 0.55 + 0.6)
     if layout_top + 1.0 + title_height > float(template.paper["height"]) - float(template.paper.get("inner_margin", 0.0)) + 1e-8:
         raise TableFitError("表格标题预留空间将超出图纸范围，请调整模板表格顶部位置。")
     if not math.isfinite(fixed_unit) or fixed_unit <= 0 or preferred_size > (fixed_unit - 0.6) * 0.75:
@@ -1212,6 +1216,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                 raise DrawingError(f"{table['title']} 缺少断面列，不能插入材质记号。")
         table["row_height"] = table["header_height"] = table["min_row_height"] = fixed_unit
         table["title_height"] = title_height
+        table["title_text_height"] = title_text_height
         table["header_height"] = fixed_unit
         table["row_height"] = fixed_unit
         size = preferred_size

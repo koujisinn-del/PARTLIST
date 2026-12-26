@@ -12,6 +12,7 @@ import ezdxf
 
 from material_drawing_generator.drawing import DrawingError, _write_dwg_compatibility_dxf
 from material_drawing_generator.dwg_conversion import convert, diagnostic_messages
+from material_drawing_generator.i18n import localize_error
 
 
 class DwgDiagnosticsTests(unittest.TestCase):
@@ -105,6 +106,9 @@ class DwgDiagnosticsTests(unittest.TestCase):
             doc = ezdxf.readfile(source)
             doc.layers.new("FrameRGB", dxfattribs={"true_color": 0x123456})
             doc.modelspace().add_line((0, 0), (10, 10), dxfattribs={"true_color": 0xABCDEF})
+            block = doc.blocks.new("履歴欄")
+            block.add_text("R-X", dxfattribs={"layer": "FrameRGB", "true_color": 0xFF0000})
+            doc.modelspace().add_blockref("履歴欄", (10, 10))
             doc.saveas(source)
             with patch("material_drawing_generator.dwg_conversion.subprocess.run") as process:
                 with self.assertRaises(DrawingError) as failure:
@@ -114,6 +118,26 @@ class DwgDiagnosticsTests(unittest.TestCase):
             self.assertIn("RGB", str(failure.exception))
             self.assertEqual(target.read_bytes(), b"previous submitted version")
             self.assertEqual((failure.exception.diagnostics_directory / "source.dxf").read_bytes(), source.read_bytes())
+            diag = failure.exception.diagnostics_directory
+            items = json.loads((diag / "diagnostics.json").read_text(encoding="utf-8"))["rgb_objects"]
+            self.assertEqual({item["type"] for item in items}, {"LAYER", "LINE", "TEXT"})
+            self.assertEqual(len(items), 3)
+            retained = ezdxf.readfile(diag / "source.dxf")
+            for item in items:
+                entity = retained.entitydb[item["handle"]]
+                self.assertEqual(entity.dxftype(), item["type"])
+                self.assertEqual(item["rgb"], list(ezdxf.colors.int2rgb(entity.dxf.true_color)))
+            text = next(item for item in items if item["type"] == "TEXT")
+            self.assertEqual((text["layer"], text["block"]), ("FrameRGB", "履歴欄"))
+            for lang, label in (("zh", "句柄"), ("ja", "ハンドル")):
+                message, detail = localize_error(failure.exception, lang)
+                self.assertEqual(detail, "")
+                self.assertIn(label + " " + text["handle"], message)
+                self.assertIn("履歴欄", message)
+                self.assertIn("RGB(255, 0, 0)", message)
+                self.assertIn("source.dxf", message)
+                if lang == "ja":
+                    self.assertNotIn("真彩色", message)
 
     def test_component_directory_permission_failure_is_a_retained_prepare_diagnostic(self):
         with tempfile.TemporaryDirectory() as folder:
