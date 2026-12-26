@@ -240,7 +240,7 @@ class CadOutputScaleTests(unittest.TestCase):
             for cell in cells["cells"]:
                 section = doc.entitydb.get(cell["text_handle"])
                 insert = doc.entitydb.get(cell["block_handle"])
-                self.assertAlmostEqual(section.dxf.height, 150, places=6)
+                self.assertAlmostEqual(section.dxf.height, 195, places=6)
                 symbol_texts = [item for item in insert.virtual_entities() if item.dxftype() == "TEXT"]
                 self.assertEqual(len(symbol_texts), 2)
                 for symbol_text in symbol_texts:

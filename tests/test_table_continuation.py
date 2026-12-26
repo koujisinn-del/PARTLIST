@@ -28,7 +28,7 @@ class TableContinuationTests(unittest.TestCase):
         return [row for _table, groups, _size in columns for group in groups for row in group.rows]
 
     def test_group_boundaries_are_kept_when_continuing(self):
-        sheet = self.make_sheet([("G1", 50, "大梁"), ("g2", 40, "大梁"), ("G3", 20, "大梁")])
+        sheet = self.make_sheet([("G1", 40, "大梁"), ("g2", 40, "大梁"), ("G3", 20, "大梁")])
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(len(columns), 2)
         first, second = columns
@@ -39,7 +39,7 @@ class TableContinuationTests(unittest.TestCase):
         self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for group in sheet.groups for row in group.rows])
         for table, _groups, _size in columns:
             self.assertEqual([column["label"] for column in table["columns"]], [column["label"] for column in first[0]["columns"]])
-            self.assertEqual(table["row_height"], 2.5)
+            self.assertEqual(table["row_height"], 3.5)
             self.assertGreaterEqual(table["title_height"], _size * 2.25 / 0.55 + 0.6 - 1e-8)
 
     def test_single_oversized_group_splits_in_order_and_repeats_exact_member_name(self):
@@ -55,20 +55,20 @@ class TableContinuationTests(unittest.TestCase):
     def test_note_area_is_recomputed_at_each_continuation_position(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
         layout = self.template.data["dynamic_table_layout"]
-        layout["left"], layout["right"] = 300.0, 500.0
+        layout["left"], layout["right"] = 290.0, 565.0
         columns = _prepare_tables(sheet, self.template)
         self.assertGreaterEqual(len(columns), 2)
         self.assertTrue(all(table["x"] < 386 and table["x"] + sum(c["width"] for c in table["columns"]) > 310 for table, _, _ in columns[:2]))
         self.assertEqual([table["max_height"] for table, _, _ in columns[:2]], [143.0, 143.0])
-        self.assertEqual([len(group.rows) for group in columns[0][1]], [56])
+        self.assertEqual([len(group.rows) for group in columns[0][1]], [39])
 
     def test_right_of_note_area_uses_full_vertical_space(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
         layout = self.template.data["dynamic_table_layout"]
-        layout["left"], layout["right"] = 250.0, 500.0
+        layout["left"], layout["right"] = 230.0, 500.0
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(columns[0][0]["max_height"], 214.0)
-        self.assertEqual(len(columns[0][1][0].rows), 84)
+        self.assertEqual(len(columns[0][1][0].rows), 60)
 
     def test_horizontal_shortage_and_zero_row_capacity_fail_clearly(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
@@ -123,8 +123,8 @@ class TableContinuationTests(unittest.TestCase):
         self.assertIn("大梁部材リスト (2)", values)
         self.assertEqual(values.count("G1"), 1)
         self.assertEqual(values.count("G2"), 1)
-        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" not in value}, {1.0})
-        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" in value}, {2.25})
+        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" not in value}, {1.3})
+        self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" in value}, {1.3 * 2.25})
 
 
 if __name__ == "__main__":

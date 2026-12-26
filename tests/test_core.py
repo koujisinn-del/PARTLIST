@@ -238,6 +238,49 @@ class GroupingTests(unittest.TestCase):
             )
             self.assertEqual(_format_drawing_date("2025-6-2"), "25.06.02")
 
+    def test_revision_dates_expand_to_short_rule_but_leave_creation_and_ambiguous_frames_alone(self):
+        from ezdxf import bbox
+
+        for kind in ("line", "polyline", "ambiguous", "border"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                adapter = CadAdapter(Path(directory) / "metadata.dxf", 420.0, 297.0)
+                space = adapter.modelspace
+                for marker in ("図面名称", "図面番号", "R-X", "20YY/MM/DD"):
+                    space.add_text(marker, dxfattribs={"insert": (330, 12), "height": 0.9})
+                space.add_text("20XX/XX/XX", dxfattribs={
+                    "insert": (407.6, 9.1), "height": 1.13, "width": 0.8, "color": 3,
+                })
+                space.add_line((5, 8.65), (415, 8.65))
+                if kind == "polyline":
+                    space.add_lwpolyline([(407.5, 8.65), (416.5, 8.65)])
+                if kind in ("line", "ambiguous"):
+                    space.add_line((414.5, 8.65), (407.5, 8.65))
+                if kind == "ambiguous":
+                    space.add_line((407.5, 8.5), (415, 8.5))
+                adapter.apply_external_metadata(
+                    "2Fリスト", DrawingMetadata("F-2", "1", "2025-03-14", ["2025-03-14", "2026-03-03"]), {}
+                )
+                creation = next(e for e in space.query("TEXT") if e.dxf.insert.x == 330 and e.dxf.text == "25.03.14")
+                self.assertEqual(creation.dxf.height, 0.9)
+                history = sorted((e for e in space.query("TEXT") if e.dxf.insert.x > 400),
+                                 key=lambda e: e.dxf.insert.y)
+                self.assertEqual([e.dxf.text for e in history], ["25.03.14", "26.03.03"])
+                self.assertEqual(len({e.dxf.height for e in history}), 1)
+                for index, entry in enumerate(history):
+                    self.assertEqual(entry.dxf.color, 3)
+                    self.assertEqual(entry.dxf.width, 0.8)
+                    if kind in ("ambiguous", "border"):
+                        self.assertEqual(entry.dxf.height, 1.13)
+                        self.assertEqual(tuple(entry.dxf.insert)[:2], (407.6, 9.1 + index * 5))
+                        continue
+                    length = 7 if kind == "line" else 9
+                    box = bbox.extents([entry])
+                    self.assertGreater(entry.dxf.height, 1.13)
+                    self.assertAlmostEqual(box.size.x, length * 0.9, places=5)
+                    self.assertAlmostEqual(box.center.x, 407.5 + length / 2, places=5)
+                    self.assertGreater(box.extmin.y, 8.65 + index * 5)
+                    self.assertLess(box.extmax.y, 8.65 + (index + 1) * 5)
+
     def test_legacy_frame_replaces_split_version_and_uses_original_anchors(self):
         with tempfile.TemporaryDirectory() as directory:
             adapter = CadAdapter(Path(directory) / "legacy.dxf", 420.0, 297.0)
@@ -439,6 +482,26 @@ class GroupingTests(unittest.TestCase):
 
 
 class SiteTemplateStoreTests(unittest.TestCase):
+    def test_old_default_grid_updates_in_memory_without_changing_custom_sizes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sites.json"
+            store = SiteTemplateStore("zh", path=path)
+            for language in ("zh", "ja"):
+                data = SiteTemplate.load(default_template_path(language)).data
+                grid = data["dynamic_table_layout"]
+                self.assertEqual((grid["fixed_text_height"], grid["fixed_row_height"]), (1.3, 3.5))
+                grid.update(fixed_text_height=1.0, fixed_row_height=2.5)
+                store.save(language, data, {})
+                grid.update(fixed_row_height=4.0)
+                store.save(language + "-custom", data, {})
+            before = path.read_bytes()
+            for language in ("zh", "ja"):
+                reopened = SiteTemplateStore(language, path=path)
+                for name, expected in ((language, (1.3, 3.5)), (language + "-custom", (1.0, 4.0))):
+                    grid = reopened.get(name)["layout"]["dynamic_table_layout"]
+                    self.assertEqual((grid["fixed_text_height"], grid["fixed_row_height"]), expected)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_old_creation_markers_are_migrated_and_saved_small_beam_tables_gain_remarks(self):
         base = SiteTemplate.load(default_template_path())
         for legacy_marker in ("20xx/xx/xx", "作成日"):

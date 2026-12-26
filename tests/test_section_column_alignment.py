@@ -90,7 +90,7 @@ class SectionColumnAlignmentTests(unittest.TestCase):
         self.assertGreater(section_x[0], max(symbol_anchor_x))
         self.assertGreater(section_x[0] - symbol_anchor_x[0], 0.3)
         self.assertLess(section_x[0], x2 - 0.6)
-        self.assertEqual({document.entitydb[cell["text_handle"]].dxf.height for cell in plan.cells}, {1.0})
+        self.assertEqual({document.entitydb[cell["text_handle"]].dxf.height for cell in plan.cells}, {1.3})
         self.assertEqual(verify_material_cells(document, plan)["verified_rows"], 4)
 
     def test_longest_combination_is_centered_and_short_rows_keep_common_left_origin(self):

@@ -347,6 +347,11 @@ class MaterialOutputTests(unittest.TestCase):
             dwg = Path(directory) / "2F.dwg"
             frame = self.current_marker_frame(Path(directory) / "current-frame.dxf")
             template = self.template().with_frame_dwg(frame)
+            with self.assertRaisesRegex(ValueError, "可用列宽"):
+                _prepare_tables(sheet, template, plans[sheet.name])
+            template.data["dynamic_table_layout"]["auto_text_shrink_steps"] = 3
+            tables = _prepare_tables(sheet, template, plans[sheet.name])
+            self.assertEqual({t["text_shrink_steps"] for t, _, _ in tables}, {3})
             render_dxf(source, sheet, template, DrawingMetadata(), plans[sheet.name])
             drawing = ezdxf.readfile(source)
             self.assertEqual(verify_material_cells(drawing, plans[sheet.name])["verified_rows"], len(sheet.source_rows))

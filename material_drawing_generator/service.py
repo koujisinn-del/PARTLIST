@@ -25,7 +25,7 @@ from .text_pdf import TextPdfBook
 from .sheet_print import add_drawing_list_page
 from .runtime_paths import dwg_tools_available
 from .cad_output_scale import DEFAULT_CAD_OUTPUT_SCALE, scale_document, validate_cad_output_scale
-from .table_layout_policy import validate_auto_text_shrink_steps
+from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT, validate_auto_text_shrink_steps
 
 
 logger = get_logger()
@@ -255,9 +255,9 @@ def generate_drawings(
             table_layout_results[sheet.name] = {
                 "requested_max_steps": selected_shrink_steps,
                 "actual_steps": 0,
-                "requested_text_height": float(layout.get("fixed_text_height", 1.0)),
-                "actual_text_height": float(layout.get("fixed_text_height", 1.0)),
-                "actual_row_height": float(layout.get("fixed_row_height", 2.5)),
+                "requested_text_height": float(layout.get("fixed_text_height", DEFAULT_TEXT_HEIGHT)),
+                "actual_text_height": float(layout.get("fixed_text_height", DEFAULT_TEXT_HEIGHT)),
+                "actual_row_height": float(layout.get("fixed_row_height", DEFAULT_ROW_HEIGHT)),
                 "factor": 1.0,
             }
     output_root.mkdir(parents=True, exist_ok=True)

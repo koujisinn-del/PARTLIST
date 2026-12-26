@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from .models import MemberGroup, SheetData, normalized_text, source_text
 from .template import SiteTemplate
+from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT
 from .runtime_paths import resource_root
 from .runtime_paths import app_data_root
 
@@ -569,6 +570,53 @@ class CadAdapter:
             raise DrawingError(f"图框内有多处定位文字“{marker}”，请保留唯一的定位标记。")
         return matches[0] if matches else None
 
+    def _fit_revision_dates(self, dates: list, spacing: float) -> None:
+        """Size the editable history TEXT to a short rule below its marker."""
+        from ezdxf import bbox
+        from ezdxf.enums import TextEntityAlignment
+
+        marker = dates[0]
+        alignment, point, _ = marker.get_placement()
+        if (alignment in (TextEntityAlignment.ALIGNED, TextEntityAlignment.FIT)
+                or marker.dxf.rotation or marker.dxf.oblique or marker.dxf.text_generation_flag
+                or not marker.dxf.extrusion.isclose((0, 0, 1))):
+            return
+        # A full frame border or a neighbouring cell is not a date rule.
+        candidates = set()
+        for entity in self.modelspace.query("LINE LWPOLYLINE POLYLINE"):
+            segments = (entity,) if entity.dxftype() == "LINE" else entity.virtual_entities()
+            for segment in segments:
+                if segment.dxftype() != "LINE":
+                    continue
+                a, b = segment.dxf.start, segment.dxf.end
+                left, right = sorted((a.x, b.x))
+                if (abs(a.y - b.y) < 1e-5 and 0 <= point.y - a.y < spacing * 0.8
+                        and left - 0.05 <= point.x <= right + 0.05
+                        and 0 < right - left <= 4 * spacing):
+                    candidates.add((left, right, a.y))
+        if len(candidates) != 1:
+            return
+        left, right, bottom = candidates.pop()
+        bounds = [bbox.extents([date]) for date in dates]
+        if any(not box.has_data or box.size.x <= 0 or box.size.y <= 0 for box in bounds):
+            return
+        # Keep the frame's width factor, colour and style. All dates use one
+        # height, leaving 5% on either side and clearance above the rule.
+        factor = min(
+            0.90 * (right - left) / max(box.size.x for box in bounds),
+            0.70 * spacing / max(box.size.y for box in bounds),
+        )
+        if factor <= 1:
+            return
+        for index, date in enumerate(dates):
+            date.dxf.height *= factor
+            box = bbox.extents([date])
+            date.translate(
+                (left + right) / 2 - box.center.x,
+                bottom + (index + 0.08) * spacing - box.extmin.y,
+                0,
+            )
+
     def apply_external_metadata(
         self,
         sheet_name: str,
@@ -654,11 +702,14 @@ class CadAdapter:
         if revision_entity is not None:
             if revision_dates:
                 revision_entity.dxf.text = revision_dates[0]
+                dates = [revision_entity]
                 for index, revision_date in enumerate(revision_dates[1:], start=1):
                     copied = revision_entity.copy()
                     copied.dxf.text = revision_date
                     self.modelspace.add_entity(copied)
                     copied.translate(0.0, spacing * index, 0.0)
+                    dates.append(copied)
+                self._fit_revision_dates(dates, spacing)
             else:
                 revision_entity.dxf.text = ""
 
@@ -828,11 +879,18 @@ def _draw_fixed_frame(
             y = revision_bottom + index * revision_cell_height
             adapter.line(revision_left, y, width - margin, y, "REVISION", 0.18)
 
-    for index, revision_date in enumerate(metadata.revisions()[:revision_slots]):
+    history = [_format_drawing_date(value) for value in metadata.revisions()[:revision_slots]]
+    if history:
+        from ezdxf.fonts import fonts
+        font = fonts.make_font(_cjk_font_filename(), 1.0)
+        longest = max(font.text_width_ex(value, 1.0) for value in history)
+        date_size = min(0.90 * (width - margin - revision_number_left) / max(longest, 0.1),
+                        0.55 * (revision_cell_height - 0.6))
+    for index, revision_date in enumerate(history):
         y1 = revision_bottom + index * revision_cell_height
         y2 = y1 + revision_cell_height
         adapter.text_box(revision_left, y1, revision_number_left, y2, str(index + 1), "REVISION", 1.7, 1.2)
-        adapter.text_box(revision_number_left, y1, width - margin, y2, revision_date, "REVISION", 1.7, 1.0)
+        adapter.text_box(revision_number_left, y1, width - margin, y2, revision_date, "REVISION", date_size, 1.0)
     if not external_frame:
         adapter.text_box(
             revision_left,
@@ -1070,8 +1128,8 @@ def _prepare_tables(sheet: SheetData, template: SiteTemplate, material_plan=None
         template.data.get("dynamic_table_layout", {}).get("auto_text_shrink_steps", 0)
     )
     source_layout = template.data.get("dynamic_table_layout", {})
-    base_text = float(source_layout.get("fixed_text_height", 1.0))
-    base_row = float(source_layout.get("fixed_row_height", 2.5))
+    base_text = float(source_layout.get("fixed_text_height", DEFAULT_TEXT_HEIGHT))
+    base_row = float(source_layout.get("fixed_row_height", DEFAULT_ROW_HEIGHT))
     last_fit_error = None
     for step in range(requested + 1):
         factor = AUTO_TEXT_SHRINK_FACTORS[step]
@@ -1118,8 +1176,8 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
     layout_top = float(layout.get("top", max(float(t["top"]) for t in tables)))
     layout_bottom = float(layout.get("bottom", float(template.paper.get("bottom_info_top", 55.0)) + 8.0))
     available = right - left - gap * (len(tables) - 1)
-    preferred_size = float(layout.get("fixed_text_height", 1.0))
-    fixed_unit = float(layout.get("fixed_row_height", 2.5))
+    preferred_size = float(layout.get("fixed_text_height", DEFAULT_TEXT_HEIGHT))
+    fixed_unit = float(layout.get("fixed_row_height", DEFAULT_ROW_HEIGHT))
     title_height = max(5.0, preferred_size * 2.25 / 0.55 + 0.6)
     if layout_top + 1.0 + title_height > float(template.paper["height"]) - float(template.paper.get("inner_margin", 0.0)) + 1e-8:
         raise TableFitError("表格标题预留空间将超出图纸范围，请调整模板表格顶部位置。")

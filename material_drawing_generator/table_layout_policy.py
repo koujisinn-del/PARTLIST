@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 
-AUTO_TEXT_SHRINK_STEPS = (0, 1, 2)
-AUTO_TEXT_SHRINK_FACTORS = {0: 1.0, 1: 0.9, 2: 0.8}
+DEFAULT_TEXT_HEIGHT = 1.3
+DEFAULT_ROW_HEIGHT = 3.5
+AUTO_TEXT_SHRINK_FACTORS = {0: 1.0, 1: 0.9, 2: 0.8, 3: 0.75}
+AUTO_TEXT_SHRINK_STEPS = tuple(AUTO_TEXT_SHRINK_FACTORS)
 
 
 def validate_auto_text_shrink_steps(value: object) -> int:
     if type(value) is not int or value not in AUTO_TEXT_SHRINK_STEPS:
-        raise ValueError("整表字号降档策略必须是整数 0、1 或 2。")
+        raise ValueError("整表字号降档策略必须是 0 至 3 的整数。")
     return value

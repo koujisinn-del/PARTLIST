@@ -166,8 +166,13 @@ def convert(dxf_path: Path, dwg_path: Path, converter_root: Path, compatibility_
                 # drops RGB true colors before readback can detect the loss.
                 import ezdxf
                 source_document = ezdxf.readfile(dxf_path)
-                rgb_entities = [entity for entity in source_document.entitydb.values()
-                                if entity.is_alive and entity.dxf.hasattr("true_color")]
+                # A disabled SUN stores a lighting colour, not a plotted
+                # colour. The R2000 writer already omits this metadata.
+                rgb_entities = [
+                    entity for entity in source_document.entitydb.values()
+                    if entity.is_alive and entity.dxf.hasattr("true_color")
+                    and not (entity.dxftype() == "SUN" and entity.dxf.status == 0)
+                ]
                 if rgb_entities:
                     raise _StageFailure(
                         "prepare", "图框含 RGB 真彩色，当前 DWG 转换组件仅支持 R2000，"

@@ -82,8 +82,8 @@ class OutputIntegrityTests(unittest.TestCase):
         rows = [SectionRow(i + 2, f"G{i}", "大梁", section="H-100") for i in range(83)]
         rows.append(SectionRow(90, "B1", "小梁", section="H-100"))
         tables = _prepare_tables(sheet_with(rows), self.template)
-        self.assertEqual({t["row_height"] for t, _, _ in tables}, {2.5})
-        self.assertEqual({size for _, _, size in tables}, {1.0})
+        self.assertEqual({t["row_height"] for t, _, _ in tables}, {3.5})
+        self.assertEqual({size for _, _, size in tables}, {1.3})
         self.assertEqual(tables[0][0]["title"], "大梁部材リスト")
         rows.extend(SectionRow(i + 100, f"X{i}", "大梁") for i in range(10))
         tables = _prepare_tables(sheet_with(rows), self.template)

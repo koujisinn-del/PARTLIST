@@ -74,6 +74,30 @@ class DwgDiagnosticsTests(unittest.TestCase):
             self.assertEqual((path / "01_encode.stderr.bin").read_bytes(), b"ERROR: Duplicate handle")
             self.assertFalse(any(target.parent.glob("._dwg_check_*")))
 
+    def test_disabled_sun_is_not_a_plotted_rgb_colour(self):
+        for status, with_rgb_layer in ((0, False), (0, True), (1, False)):
+            with self.subTest(status=status, rgb_layer=with_rgb_layer), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                components, source, target = self.fixture(root)
+                doc = ezdxf.readfile(source)
+                doc.rootdict["ACAD_SUN"] = doc.objects.new_entity("SUN", dxfattribs={
+                    "owner": doc.rootdict.dxf.handle, "status": status, "true_color": -1023410177,
+                })
+                if with_rgb_layer:
+                    doc.layers.new("FrameRGB", dxfattribs={"true_color": 0x123456})
+                doc.saveas(source)
+                with patch("material_drawing_generator.dwg_conversion.subprocess.run",
+                           side_effect=self.fake_pipeline(b"")) as process, patch(
+                    "material_drawing_generator.cad_integrity.validate_dwg_resources", return_value={}
+                ):
+                    if status or with_rgb_layer:
+                        with self.assertRaisesRegex(DrawingError, "RGB"):
+                            convert(source, target, components, _write_dwg_compatibility_dxf, DrawingError, root / "logs")
+                        process.assert_not_called()
+                    else:
+                        convert(source, target, components, _write_dwg_compatibility_dxf, DrawingError, root / "logs")
+                        self.assertEqual(process.call_count, 3)
+
     def test_true_color_never_silently_loses_original_frame_color(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

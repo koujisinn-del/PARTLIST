@@ -10,6 +10,7 @@ from typing import Any
 
 from .models import natural_sort_key, normalized_text
 from .runtime_paths import app_data_root
+from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT
 from .template import SiteTemplate, default_template_path
 
 
@@ -127,7 +128,16 @@ class SiteTemplateStore:
 
     def get(self, name: str) -> dict[str, Any] | None:
         record = self._records.get(normalized_text(name))
-        return copy.deepcopy(record) if record is not None else None
+        if record is None:
+            return None
+        result = copy.deepcopy(record)
+        # Saved GUI sites include a snapshot of the built-in layout. Upgrade
+        # only the former default pair, without rewriting the user's file.
+        layout = result.get("layout")
+        grid = layout.get("dynamic_table_layout") if isinstance(layout, dict) else None
+        if isinstance(grid, dict) and (grid.get("fixed_text_height"), grid.get("fixed_row_height")) == (1.0, 2.5):
+            grid.update(fixed_text_height=DEFAULT_TEXT_HEIGHT, fixed_row_height=DEFAULT_ROW_HEIGHT)
+        return result
 
     def save(
         self,

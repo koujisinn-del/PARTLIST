@@ -37,7 +37,7 @@ def build_parser(default_language: str = "zh") -> argparse.ArgumentParser:
     parser.add_argument(
         "--auto-text-shrink-steps", type=int, choices=AUTO_TEXT_SHRINK_STEPS,
         default=None,
-        help="空间不足时整表统一字号/行高降档：0保持，1降至90%，2最多降至80%；默认跟随现场模板",
+        help="空间不足时整表统一字号/行高降档：0保持，1最低90%，2最低80%，3最低75%。默认跟随现场模板",
     )
     return parser
 
