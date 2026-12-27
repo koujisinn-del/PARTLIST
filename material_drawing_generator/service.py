@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-import json
 import copy
+import errno
+import json
+import os
+import shutil
 import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import date
@@ -20,7 +23,7 @@ from .excel_marker import apply_submission_highlighting
 from .models import WorkbookData
 from .template import SiteTemplate
 from .xlsx_reader import read_workbook
-from .app_logging import get_logger
+from .app_logging import get_logger, log_directory
 from .text_pdf import TextPdfBook
 from .sheet_print import add_drawing_list_page
 from .runtime_paths import dwg_tools_available
@@ -53,7 +56,7 @@ def _preflight_output_targets(
     if cad_requested:
         for sheet in workbook.sheets:
             base_name = safe_filename(sheet.name)
-            if "dxf" in requested or "dwg" in requested:
+            if "dxf" in requested:
                 destinations.append(output_root / f"{base_name}.dxf")
             if "dwg" in requested:
                 destinations.append(output_root / f"{base_name}.dwg")
@@ -263,7 +266,7 @@ def generate_drawings(
     output_root.mkdir(parents=True, exist_ok=True)
     highlight_result = apply_submission_highlighting(excel_path, workbook.drawing_list)
     logger.info("Excel 标红：%s", highlight_result.message)
-    with tempfile.TemporaryDirectory(prefix="._drawing_job_", dir=output_root) as staging:
+    with tempfile.TemporaryDirectory(prefix="partlist_drawing_job_") as staging:
         return _generate_files(
             excel_path, output_root, template, requested, workbook, highlight_result,
             version, drawing_date, revision_dates, Path(staging), material_plans,
@@ -372,17 +375,14 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
                 destination_dwg = output_root / f"{base_name}.dwg"
                 staged_dwg = staging / f"{len(generated) + 1:04d}_{base_name}.cad.dwg"
                 converter_messages = convert_dxf_to_dwg(
-                    scaled_dxf, staged_dwg, diagnostics_directory=output_root / "DWG_diagnostics",
+                    scaled_dxf, staged_dwg, diagnostics_directory=log_directory() / "DWG_diagnostics",
                 )
                 pending_publication.append((staged_dwg, destination_dwg))
                 sheet_result.files["dwg"] = str(destination_dwg)
                 if converter_messages:
                     sheet_result.warnings.append(
-                        "DWG 转换器返回了兼容性提示；已同时保留 DXF 供核对。"
+                        "DWG 转换器返回了兼容性提示；请查看转换日志。"
                     )
-                if "dxf" not in requested:
-                    pending_publication.append((scaled_dxf, destination_dxf))
-                    sheet_result.files["dxf_compatibility_backup"] = str(destination_dxf)
         elif paper_material_report is not None:
             material_reports[sheet.name] = {
                 **paper_material_report,
@@ -435,8 +435,25 @@ def _generate_files(excel_path, output_root, template, requested, workbook, high
         pending_publication.append((staged_report, report_path))
     # Recheck the complete batch: files may have appeared since confirmation.
     _check_output_approval([destination for _, destination in pending_publication], approved_paths)
+    # Publish directly on the same volume. For a network share or other drive,
+    # stage a sibling copy so readers never see a partially written drawing.
     for staged, destination in pending_publication:
-        staged.replace(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            staged.replace(destination)
+            continue
+        except OSError as exc:
+            if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+                raise
+        fd, temporary_name = tempfile.mkstemp(prefix=".partlist-", suffix=".part", dir=destination.parent)
+        os.close(fd)
+        temporary_copy = Path(temporary_name)
+        try:
+            shutil.copyfile(staged, temporary_copy)
+            _check_output_approval([destination], approved_paths)
+            temporary_copy.replace(destination)
+        finally:
+            temporary_copy.unlink(missing_ok=True)
     logger.info("全部生成完成：%d 张，报告=%s", len(generated), report_path or "未启用")
     return GenerationResult(
         source_excel=str(Path(excel_path).resolve()),

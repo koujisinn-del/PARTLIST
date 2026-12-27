@@ -190,7 +190,7 @@ class GenerationInputGuardsTests(unittest.TestCase):
             template = SiteTemplate.load(default_template_path()).with_frame_dwg(frame_copy)
             formats_to_check = [{"dxf"}]
             if (_converter_root() / "dwgwrite.exe").exists():
-                formats_to_check.append({"dwg"})
+                formats_to_check.append({"dxf", "dwg"})
             for formats in formats_to_check:
                 with patch("material_drawing_generator.service.apply_submission_highlighting", side_effect=AssertionError("must not mark Excel")):
                     with self.assertRaisesRegex(ValueError, "输入图框"):
@@ -203,6 +203,11 @@ class GenerationInputGuardsTests(unittest.TestCase):
             self.assertFalse((output / "S1.dwg").exists())
             self.assertTrue((output / "S1.dxf").is_file())
             self.assertEqual(hashlib.sha256(frame_copy.read_bytes()).hexdigest(), original_hash)
+            if (_converter_root() / "dwgwrite.exe").exists():
+                with patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
+                    generate_drawings(workbook, output, template, {"dwg"})
+                self.assertTrue((output / "S1.dwg").is_file())
+                self.assertEqual(hashlib.sha256(frame_copy.read_bytes()).hexdigest(), original_hash)
 
     def test_noncolliding_multisheet_material_pdf_dxf_outputs_are_complete(self):
         template = SiteTemplate.load(default_template_path())

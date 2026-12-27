@@ -19,7 +19,7 @@ from .models import MemberGroup, SheetData, normalized_text, source_text
 from .template import SiteTemplate
 from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT
 from .runtime_paths import resource_root
-from .runtime_paths import app_data_root
+from .runtime_paths import user_data_root
 
 
 TABLE_TITLE_HEIGHT = 2.25  # A3 text height, independent of the body font.
@@ -743,7 +743,7 @@ def prepare_frame_dxf(frame_path: Path | None) -> Path | None:
         f"{frame_path.stat().st_size}"
     )
     cache_name = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:20] + ".dxf"
-    cache_dir = app_data_root() / "frame_cache"
+    cache_dir = user_data_root() / "frame_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cached = cache_dir / cache_name
     if cached.exists() and cached.stat().st_size > 1000:

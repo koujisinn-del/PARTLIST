@@ -4,10 +4,10 @@ from datetime import datetime
 from pathlib import Path
 import traceback
 
-from material_drawing_generator.runtime_paths import app_data_root
+from material_drawing_generator.app_logging import log_directory
 
 
-ERROR_LOG = app_data_root() / "起動エラー.log"
+ERROR_LOG = log_directory() / "起動エラー.log"
 
 
 def show_startup_error(message: str) -> None:

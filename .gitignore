@@ -19,6 +19,16 @@ dist/
 build/
 backups/
 工作日志/
+/logs/
+/settings/
+DWG_diagnostics/
+# Archived QA exports kept locally, outside the current distribution.
+/docs/cad_scale_20261027/*
+/docs/material_acceptance_20261026/*
+/docs/table_continuation_20261027/*
+!/docs/*/README.md
+/docs/生成耗时测试_2026-09-04.json
+/docs/材质符号_文字字号对照.png
 *.log
 
 # Keep the current LibreDWG runtime only; the older duplicate is not shipped.

@@ -207,13 +207,27 @@ class CadOutputScaleTests(unittest.TestCase):
                 "material_drawing_generator.service.read_workbook", return_value=workbook
             ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)):
                 root = Path(directory) / "dwg-only"
+                root.mkdir()
+                unrelated_dxf = root / "2F.dxf"
+                unrelated_dxf.write_bytes(b"existing DXF must remain untouched")
                 result = generate_drawings("synthetic.xlsx", root, template, {"dwg"}, cad_output_scale=150)
                 generated = result.sheets[0]
                 self.assertIn("dwg", generated.files)
-                self.assertIn("dxf_compatibility_backup", generated.files)
-                cad = ezdxf.readfile(generated.files["dxf_compatibility_backup"])
-                self.assertEqual(tuple(cad.header["$LIMMAX"]), (63000, 44550))
+                self.assertNotIn("dxf", generated.files)
+                self.assertNotIn("dxf_compatibility_backup", generated.files)
+                self.assertEqual(unrelated_dxf.read_bytes(), b"existing DXF must remain untouched")
+                self.assertFalse((root / "DWG_diagnostics").exists())
                 self.assertTrue(Path(generated.files["dwg"]).is_file())
+
+                combined_root = Path(directory) / "pdf-and-dwg"
+                combined_root.mkdir()
+                unrelated_dxf = combined_root / "2F.dxf"
+                unrelated_dxf.write_bytes(b"existing DXF must remain untouched")
+                combined = generate_drawings(
+                    "synthetic.xlsx", combined_root, template, {"pdf", "dwg"}, cad_output_scale=150,
+                ).sheets[0]
+                self.assertEqual(set(combined.files), {"pdf", "dwg"})
+                self.assertEqual(unrelated_dxf.read_bytes(), b"existing DXF must remain untouched")
 
     def test_material_continuation_cells_are_verified_in_scaled_cad_coordinates(self):
         from material_drawing_generator import service
@@ -297,7 +311,7 @@ class CadOutputScaleTests(unittest.TestCase):
         self.assertIn("PDF", translator("ja")("cad_output_scale_note"))
         with tempfile.TemporaryDirectory() as directory, patch.dict(
             os.environ,
-            {"TEMP": directory, "TMP": directory, "LOCALAPPDATA": directory, "APPDATA": directory},
+            {"PARTLIST_DATA_DIR": directory, "TEMP": directory, "TMP": directory, "LOCALAPPDATA": directory, "APPDATA": directory},
         ):
             try:
                 root = tk.Tk()

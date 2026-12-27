@@ -12,7 +12,7 @@ from material_drawing_generator.settings import UserSettings
 
 class MaterialUiTests(unittest.TestCase):
     def test_single_window_mandatory_materials_site_save_load_and_restart(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder, "MDG_MATERIAL_TRIAL": "1"}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"PARTLIST_DATA_DIR": folder, "LOCALAPPDATA": folder, "MDG_MATERIAL_TRIAL": "1"}):
             root = tk.Tk()
             root.withdraw()
             try:

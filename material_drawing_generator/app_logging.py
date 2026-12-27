@@ -4,16 +4,14 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from .runtime_paths import app_data_root
+from .runtime_paths import writable_directory
 
 
 LOGGER_NAME = "material_drawing_generator"
 
 
 def log_directory() -> Path:
-    path = app_data_root() / "logs"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return writable_directory("logs")
 
 
 def setup_logging() -> logging.Logger:

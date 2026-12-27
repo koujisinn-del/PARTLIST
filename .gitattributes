@@ -1,3 +1,26 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 *.cmd text eol=crlf
+
+# The company runs the Python sources from a ZIP. Keep development and
+# reference inputs in Git, out of the runtime archive.
+/.codex export-ignore
+/AGENTS.md export-ignore
+/test_data export-ignore
+/tests export-ignore
+/tools export-ignore
+/build_portable.py export-ignore
+/requirements-build.txt export-ignore
+/図面テンプレート.dwg export-ignore
+/libredwg-0.14.8594-win64/examples export-ignore
+/libredwg-0.14.8594-win64/include export-ignore
+/libredwg-0.14.8594-win64/lib export-ignore
+/libredwg-0.14.8594-win64/share export-ignore
+/libredwg-0.14.8594-win64/dwg2SVG.exe export-ignore
+/libredwg-0.14.8594-win64/dwgbmp.exe export-ignore
+/libredwg-0.14.8594-win64/dwgfilter export-ignore
+/libredwg-0.14.8594-win64/dwggrep.exe export-ignore
+/libredwg-0.14.8594-win64/dwglayers.exe export-ignore
+/libredwg-0.14.8594-win64/dwgrewrite.exe export-ignore
+/libredwg-0.14.8594-win64/dxf2dwg.exe export-ignore
+/libredwg-0.14.8594-win64/dxfwrite.exe export-ignore

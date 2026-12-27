@@ -5,11 +5,11 @@ from pathlib import Path
 import traceback
 
 
-from material_drawing_generator.runtime_paths import app_data_root
+from material_drawing_generator.app_logging import log_directory
 
 
 APP_DIR = Path(__file__).resolve().parent
-ERROR_LOG = app_data_root() / "启动错误.log"
+ERROR_LOG = log_directory() / "启动错误.log"
 
 
 def show_startup_error(message: str) -> None:

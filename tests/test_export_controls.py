@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 from pathlib import Path
 import tempfile
@@ -25,6 +26,30 @@ def workbook_data():
 
 
 class ExportControlsTests(unittest.TestCase):
+    def test_other_volume_publishes_only_complete_files_and_cleans_failed_copies(self):
+        replace = Path.replace
+        def cross_volume(source, target):
+            if source.parent != target.parent:
+                raise OSError(errno.EXDEV, "different volumes")
+            return replace(source, target)
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "material_drawing_generator.service.read_workbook", return_value=workbook_data()
+        ), patch("material_drawing_generator.service.apply_submission_highlighting", return_value=HighlightResult(False)), patch.object(
+            Path, "replace", cross_volume
+        ):
+            root = Path(directory)
+            template = SiteTemplate.load(default_template_path())
+            generate_drawings("synthetic.xlsx", root, template, {"dxf"})
+            drawing = root / "2F.dxf"
+            self.assertEqual(list(root.iterdir()), [drawing])
+            drawing.write_bytes(b"existing")
+            with patch("material_drawing_generator.service.shutil.copyfile", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    generate_drawings("synthetic.xlsx", root, template, {"dxf"}, overwrite_paths=[drawing])
+            self.assertEqual(drawing.read_bytes(), b"existing")
+            self.assertEqual(list(root.iterdir()), [drawing])
+
     def test_creation_date_uses_calendar_minimum_without_changing_latest_version(self):
         workbook = workbook_data()
         record = DrawingRecord(2, "2F", "QA-2", [
@@ -117,7 +142,7 @@ class ExportControlsTests(unittest.TestCase):
 
     def test_gui_cancel_overwrite_does_not_generate_or_open(self):
         from material_drawing_generator.gui import MaterialDrawingApp
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"LOCALAPPDATA": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"PARTLIST_DATA_DIR": directory, "LOCALAPPDATA": directory}):
             root = tk.Tk()
             root.withdraw()
             try:

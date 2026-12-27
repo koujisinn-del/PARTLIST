@@ -140,7 +140,7 @@ class MaterialTextScaleTests(unittest.TestCase):
             doc.modelspace().add_lwpolyline([(0, 0), (160, 0), (160, 160), (0, 160)], close=True)
             doc.modelspace().add_text("N", dxfattribs={"style": "QA", "height": 100, "insert": (50, 30)})
             doc.saveas(source)
-            env = {key: str(sandbox) for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA")}
+            env = {key: str(sandbox) for key in ("TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PARTLIST_DATA_DIR")}
             # Patch both path providers before the dialog captures its imports.
             # Real append/load calls are exercised, never the project's library.
             with patch.dict(os.environ, env), \
@@ -224,7 +224,7 @@ class MaterialTextScaleTests(unittest.TestCase):
             document = ezdxf.new("R2007")
             document.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
             document.saveas(source)
-            with patch.dict(os.environ, {key: folder for key in ("TEMP", "TMP", "LOCALAPPDATA", "APPDATA")}):
+            with patch.dict(os.environ, {key: folder for key in ("TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "PARTLIST_DATA_DIR")}):
                 root = tk.Tk()
                 root.withdraw()
                 try:
