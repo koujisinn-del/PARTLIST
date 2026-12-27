@@ -998,7 +998,7 @@ def _draw_table(
             top,
             str(column["label"]),
             "TEXT",
-            table_font_size,
+            table["header_text_height"],
             0.65,
         )
 
@@ -1084,8 +1084,8 @@ def _table_row_height(
     total_rows = sum(len(group.rows) for group in groups)
     if not total_rows:
         return preferred_row_height, 0
-    # The header is also one unit cell; every merged cell is N identical units.
-    row_height = min(preferred_row_height, max_height / (total_rows + 1))
+    # Reserve the header once. Merged cells contain only body row units.
+    row_height = min(preferred_row_height, (max_height - header_height) / total_rows)
     if row_height + 1e-8 < min_row_height:
         raise TableFitError(
             f"{table['title']} 有 {total_rows} 行，按最小行高 {min_row_height} mm 仍无法放入当前区域。"
@@ -1214,20 +1214,19 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
         if material_plan is not None:
             if not any(c["field"] == "section" for c in table["columns"]):
                 raise DrawingError(f"{table['title']} 缺少断面列，不能插入材质记号。")
-        table["row_height"] = table["header_height"] = table["min_row_height"] = fixed_unit
+        header_size = table["header_text_height"]
+        if (not math.isfinite(header_size) or header_size <= 0
+                or not math.isfinite(table["header_height"])
+                or header_size > (table["header_height"] - 0.6) * 0.75):
+            raise DrawingError("表头字号或行高无效，请为表头文字留出上下间距。")
         table["title_height"] = title_height
         table["title_text_height"] = title_text_height
-        table["header_height"] = fixed_unit
-        table["row_height"] = fixed_unit
         size = preferred_size
-        if size <= 0:
-            raise DrawingError(f"{table['title']} 的单位行高不足。")
         table_minimums = []
         cell_padding = 2.5 * font.text_width_ex("あ", size)
         for column in table["columns"]:
-            values = [str(column["label"])]
+            measured = [font.text_width_ex(str(column["label"]), header_size)]
             if material_plan is not None and column["field"] == "section":
-                measured = [font.text_width_ex(str(column["label"]), size)]
                 measured.extend(material_plan.column_width(row, size) for group in groups for row in group.rows)
                 width = max(measured) + 2 * cell_padding
                 vertical_padding = 0.3 * float(layout.get("_auto_text_shrink_factor", 1.0))
@@ -1252,8 +1251,9 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                                 ) from exc
                             raise
             else:
-                values.extend(row.value_for(column["field"]) for group in groups for row in group.rows)
-                width = max(font.text_width_ex(_safe_drawing_text(value), size) for value in values) + 2 * cell_padding
+                measured.extend(font.text_width_ex(_safe_drawing_text(row.value_for(column["field"])), size)
+                                for group in groups for row in group.rows)
+                width = max(measured) + 2 * cell_padding
             minimum = width
             minimums.append(minimum)
             table_minimums.append(minimum)
@@ -1285,7 +1285,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
             table["max_height"] = min(table["max_height"], limit)
         try:
             unit, _ = _table_row_height(table, groups)
-            table["header_height"] = table["row_height"] = unit
+            table["row_height"] = unit
             prepared[table_index] = (table, groups, size)
         except TableFitError:
             overflowed = True
@@ -1319,9 +1319,6 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                 column["width"] = width
             table["top"] = layout_top
             table["title_height"] = title_height
-            table["header_height"] = fixed_unit
-            table["row_height"] = fixed_unit
-            table["min_row_height"] = fixed_unit
             table["max_height"] = layout_top - layout_bottom
             if isinstance(note, dict):
                 note_left = float(note.get("x", 0.0))
@@ -1329,7 +1326,7 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                 if current_x < note_right and current_x + table_width > note_left:
                     note_bottom = float(note.get("y", 0.0)) + float(note.get("height", 0.0)) + 6.0
                     table["max_height"] = min(table["max_height"], layout_top - note_bottom)
-            capacity = math.floor((float(table["max_height"]) + 1e-8) / fixed_unit) - 1
+            capacity = math.floor((table["max_height"] - table["header_height"] + 1e-8) / fixed_unit)
             if capacity < 1:
                 raise TableFitError(
                     f"工作表“{sheet.name}”的续表与注记区冲突后没有可用数据行空间；"

@@ -42,9 +42,9 @@ def required_width(sheet, factor, material_plan=None):
     for col in table["columns"]:
         if col["field"] == "material":
             continue
-        values = [col["label"]]
-        values.extend(row.value_for(col["field"]) for group in groups for row in group.rows)
-        measured = [font.text_width_ex(value, factor) for value in values]
+        measured = [font.text_width_ex(col["label"], 1.8 * factor / 1.3)]
+        measured.extend(font.text_width_ex(row.value_for(col["field"]), factor)
+                        for group in groups for row in group.rows)
         if material_plan is not None and col["field"] == "section":
             measured.extend(material_plan.column_width(row, factor) for group in groups for row in group.rows)
         total += max(measured) + 5 * font.text_width_ex("あ", factor)
@@ -68,11 +68,12 @@ class TableTextFallbackTests(unittest.TestCase):
         font = fonts.make_font(_cjk_font_filename(), 1.0)
         pad = 2.5 * font.text_width_ex("あ", 1.3)
         for column in table["columns"]:
-            values = [column["label"], *(row.value_for(column["field"]) for row in sheet.source_rows)]
-            expected = max(font.text_width_ex(value, 1.3) for value in values) + 2 * pad
+            values = [font.text_width_ex(column["label"], 1.8)]
+            values.extend(font.text_width_ex(row.value_for(column["field"]), 1.3) for row in sheet.source_rows)
+            expected = max(values) + 2 * pad
             self.assertAlmostEqual(column["width"], expected, places=6)
         remarks = next(column for column in table["columns"] if column["field"] == "remarks")
-        self.assertAlmostEqual(remarks["width"], font.text_width_ex("備考", 1.3) + 2 * pad, places=6)
+        self.assertAlmostEqual(remarks["width"], font.text_width_ex("備考", 1.8) + 2 * pad, places=6)
 
         inflated = SiteTemplate.load(default_template_path())
         for column in inflated.table_for_category("大梁")["columns"]:
@@ -86,7 +87,7 @@ class TableTextFallbackTests(unittest.TestCase):
         tables = _prepare_tables(sheet, self.template)
         self.assertGreater(len(tables), 1)
         self.assertEqual({size for _, _, size in tables}, {1.3})
-        self.assertEqual({table["row_height"] for table, _, _ in tables}, {3.5})
+        self.assertEqual({table["row_height"] for table, _, _ in tables}, {4.55})
         self.assertEqual({table["text_shrink_steps"] for table, _, _ in tables}, {0})
 
     def test_width_pressure_selects_first_fitting_step_and_preserves_original_template(self):
@@ -102,9 +103,11 @@ class TableTextFallbackTests(unittest.TestCase):
         self.assertEqual({table["text_shrink_steps"] for table, _, _ in tables}, {1})
         self.assertAlmostEqual(tables[0][2], 1.17)
         self.assertAlmostEqual(tables[0][0]["title_text_height"], 2.25 * 0.9)
-        self.assertAlmostEqual(tables[0][0]["row_height"], 3.15)
+        self.assertAlmostEqual(tables[0][0]["row_height"], 4.095)
+        self.assertAlmostEqual(tables[0][0]["header_height"], 5.4)
+        self.assertAlmostEqual(tables[0][0]["header_text_height"], 1.62)
         self.assertEqual(self.template.data["dynamic_table_layout"]["fixed_text_height"], 1.3)
-        self.assertEqual(self.template.data["dynamic_table_layout"]["fixed_row_height"], 3.5)
+        self.assertEqual(self.template.data["dynamic_table_layout"]["fixed_row_height"], 4.55)
 
     def test_two_step_case_and_one_step_limit_still_fails(self):
         sheet = make_sheet([SectionRow(2, "梁" * 38, "大梁", position="中央", section="H-100")])
@@ -121,7 +124,7 @@ class TableTextFallbackTests(unittest.TestCase):
         tables = _prepare_tables(sheet, two_allowed)
         self.assertEqual({table["text_shrink_steps"] for table, _, _ in tables}, {2})
         self.assertEqual({table["actual_text_height"] for table, _, _ in tables}, {1.04})
-        self.assertEqual({table["actual_row_height"] for table, _, _ in tables}, {3.5 * 0.8})
+        self.assertEqual({table["actual_row_height"] for table, _, _ in tables}, {4.55 * 0.8})
 
     def test_all_categories_share_one_fallback_step_and_keep_source_rows(self):
         rows = [
@@ -282,11 +285,11 @@ class TableTextFallbackTests(unittest.TestCase):
         workbook = WorkbookData("synthetic.xlsx", [sheet])
         template = SiteTemplate.load(default_template_path())
         template.data.setdefault("material_symbols", {})["enabled"] = True
-        template.data["dynamic_table_layout"].update({"right": 138, "auto_text_shrink_steps": 2})
+        template.data["dynamic_table_layout"].update({"right": 146, "auto_text_shrink_steps": 2})
         for requested_steps in (0, 1):
             rejected_template = SiteTemplate.load(default_template_path())
             rejected_template.data.setdefault("material_symbols", {})["enabled"] = True
-            rejected_template.data["dynamic_table_layout"].update({"right": 138, "auto_text_shrink_steps": requested_steps})
+            rejected_template.data["dynamic_table_layout"].update({"right": 146, "auto_text_shrink_steps": requested_steps})
             with tempfile.TemporaryDirectory() as rejected_directory:
                 rejected_output = Path(rejected_directory) / "must-not-create"
                 with patch("material_drawing_generator.service.read_workbook", return_value=workbook), patch(
@@ -306,7 +309,7 @@ class TableTextFallbackTests(unittest.TestCase):
             self.assertEqual(generated.output_rows, 100)
             self.assertEqual(generated.table_layout["actual_steps"], 2)
             self.assertEqual(generated.table_layout["actual_text_height"], 1.04)
-            self.assertEqual(generated.table_layout["actual_row_height"], 3.5 * 0.8)
+            self.assertEqual(generated.table_layout["actual_row_height"], 4.55 * 0.8)
             self.assertTrue(any("80%" in warning for warning in generated.warnings))
             report = json.loads(Path(result.report_path).read_text(encoding="utf-8"))
             self.assertEqual(report["material_symbols"]["2F"]["verified_rows"], 100)

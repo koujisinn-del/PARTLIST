@@ -27,8 +27,31 @@ class TableContinuationTests(unittest.TestCase):
     def rows_in(columns):
         return [row for _table, groups, _size in columns for group in groups for row in group.rows]
 
+    def test_header_space_is_reserved_on_both_sides_of_the_continuation_boundary(self):
+        for language in ("zh", "ja"):
+            template = SiteTemplate.load(default_template_path(language))
+            for count, expected in ((45, [45]), (46, [45, 1]), (91, [45, 45, 1])):
+                with self.subTest(language=language, count=count):
+                    sheet = self.make_sheet([("G1", count, "大梁")])
+                    tables = _prepare_tables(sheet, template)
+                    self.assertEqual([sum(len(g.rows) for g in groups) for _, groups, _ in tables], expected)
+                    self.assertEqual(self.rows_in(tables), sheet.source_rows)
+                    for (table, groups, size), rows in zip(tables, expected):
+                        self.assertEqual((table["header_text_height"], table["header_height"]), (1.8, 6.0))
+                        self.assertEqual((size, table["row_height"]), (1.3, 4.55))
+                        self.assertLessEqual(6 + rows * 4.55, table["max_height"])
+
+    def test_exact_body_row_fit_after_header_and_no_room_for_one_more(self):
+        layout = self.template.data["dynamic_table_layout"]
+        layout["bottom"] = layout["top"] - 6.0 - 2 * 4.55
+        tables = _prepare_tables(self.make_sheet([("G1", 3, "大梁")]), self.template)
+        self.assertEqual([len(groups[0].rows) for _, groups, _ in tables], [2, 1])
+        layout["bottom"] += 0.1
+        tables = _prepare_tables(self.make_sheet([("G1", 3, "大梁")]), self.template)
+        self.assertEqual([len(groups[0].rows) for _, groups, _ in tables], [1, 1, 1])
+
     def test_group_boundaries_are_kept_when_continuing(self):
-        sheet = self.make_sheet([("G1", 40, "大梁"), ("g2", 40, "大梁"), ("G3", 20, "大梁")])
+        sheet = self.make_sheet([("G1", 25, "大梁"), ("g2", 40, "大梁"), ("G3", 20, "大梁")])
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(len(columns), 2)
         first, second = columns
@@ -39,7 +62,7 @@ class TableContinuationTests(unittest.TestCase):
         self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for group in sheet.groups for row in group.rows])
         for table, _groups, _size in columns:
             self.assertEqual([column["label"] for column in table["columns"]], [column["label"] for column in first[0]["columns"]])
-            self.assertEqual(table["row_height"], 3.5)
+            self.assertEqual(table["row_height"], 4.55)
             self.assertEqual(table["title_text_height"], 2.25)
             self.assertGreaterEqual(table["title_height"], 2.25 / 0.55 + 0.6 - 1e-8)
 
@@ -61,7 +84,7 @@ class TableContinuationTests(unittest.TestCase):
         self.assertGreaterEqual(len(columns), 2)
         self.assertTrue(all(table["x"] < 386 and table["x"] + sum(c["width"] for c in table["columns"]) > 310 for table, _, _ in columns[:2]))
         self.assertEqual([table["max_height"] for table, _, _ in columns[:2]], [143.0, 143.0])
-        self.assertEqual([len(group.rows) for group in columns[0][1]], [39])
+        self.assertEqual([len(group.rows) for group in columns[0][1]], [30])
 
     def test_right_of_note_area_uses_full_vertical_space(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
@@ -69,7 +92,7 @@ class TableContinuationTests(unittest.TestCase):
         layout["left"], layout["right"] = 230.0, 500.0
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(columns[0][0]["max_height"], 214.0)
-        self.assertEqual(len(columns[0][1][0].rows), 60)
+        self.assertEqual(len(columns[0][1][0].rows), 45)
 
     def test_horizontal_shortage_and_zero_row_capacity_fail_clearly(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
@@ -104,7 +127,7 @@ class TableContinuationTests(unittest.TestCase):
             self.assertFalse(output.exists())
 
     def test_actual_draw_has_no_lost_rows_and_keeps_groups(self):
-        sheet = self.make_sheet([("G1", 50, "大梁"), ("G2", 50, "大梁")])
+        sheet = self.make_sheet([("G1", 45, "大梁"), ("G2", 45, "大梁")])
 
         class Capture:
             def __init__(self):
@@ -114,11 +137,11 @@ class TableContinuationTests(unittest.TestCase):
             def rect(self, *args, **kwargs): pass
             def circle(self, *args, **kwargs): pass
             def text_box(self, x1, y1, x2, y2, value, layer, size=2.5, *args):
-                if str(value) in {"G1", "G2", "H-2", "H-101", "大梁部材リスト", "大梁部材リスト (2)"}:
+                if str(value) in {"G1", "G2", "H-2", "H-91", "大梁部材リスト", "大梁部材リスト (2)"}:
                     self.texts.append((str(value), size, y1, y2))
 
         adapter = Capture()
-        self.assertEqual(draw_sheet(adapter, sheet, self.template, DrawingMetadata()), 100)
+        self.assertEqual(draw_sheet(adapter, sheet, self.template, DrawingMetadata()), 90)
         values = [value for value, *_ in adapter.texts]
         self.assertIn("大梁部材リスト", values)
         self.assertIn("大梁部材リスト (2)", values)

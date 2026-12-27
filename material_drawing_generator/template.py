@@ -6,6 +6,7 @@ from typing import Any
 
 from .models import normalized_text
 from .runtime_paths import resource_root
+from .table_layout_policy import DEFAULT_HEADER_HEIGHT, DEFAULT_HEADER_TEXT_HEIGHT, DEFAULT_ROW_HEIGHT
 
 
 class TemplateError(ValueError):
@@ -200,7 +201,10 @@ class SiteTemplate:
             layout.get("bottom", float(self.paper.get("bottom_info_top", 55.0)) + 8.0)
         )
         horizontal_gap = float(layout.get("horizontal_gap", 8.0))
-        cell_height = float(layout.get("cell_height", 7.0))
+        cell_height = float(layout.get("fixed_row_height", DEFAULT_ROW_HEIGHT))
+        scale = float(layout.get("_auto_text_shrink_factor", 1.0))
+        header_height = float(layout.get("header_height", DEFAULT_HEADER_HEIGHT)) * scale
+        header_text = float(layout.get("header_text_height", DEFAULT_HEADER_TEXT_HEIGHT)) * scale
         available_width = right - left - horizontal_gap * (len(canonical_categories) - 1)
         if available_width <= 0 or top <= bottom:
             raise TemplateError("现场模板的动态表格范围无效。")
@@ -216,11 +220,9 @@ class SiteTemplate:
             table["title"] = category + "部材リスト"
             table["top"] = top
             table["max_height"] = top - bottom
-            # Header and ordinary cells start from the same 7 mm CAD grid.
-            # Dense tables may still compress uniformly to stay on one A3 page.
-            table["header_height"] = cell_height
-            table["row_height"] = cell_height
-            table["min_row_height"] = float(layout.get("min_row_height", 2.2))
+            table["header_height"] = header_height
+            table["header_text_height"] = header_text
+            table["row_height"] = table["min_row_height"] = cell_height
             generated.append(table)
             base_widths.append(sum(float(column["width"]) for column in table["columns"]))
 

@@ -82,13 +82,13 @@ class OutputIntegrityTests(unittest.TestCase):
         rows = [SectionRow(i + 2, f"G{i}", "大梁", section="H-100") for i in range(83)]
         rows.append(SectionRow(90, "B1", "小梁", section="H-100"))
         tables = _prepare_tables(sheet_with(rows), self.template)
-        self.assertEqual({t["row_height"] for t, _, _ in tables}, {3.5})
+        self.assertEqual({t["row_height"] for t, _, _ in tables}, {4.55})
         self.assertEqual({size for _, _, size in tables}, {1.3})
         self.assertEqual(tables[0][0]["title"], "大梁部材リスト")
         rows.extend(SectionRow(i + 100, f"X{i}", "大梁") for i in range(10))
         tables = _prepare_tables(sheet_with(rows), self.template)
         big_beam_tables = [(table, groups) for table, groups, _ in tables if table["category"] == "大梁"]
-        self.assertEqual(len(big_beam_tables), 2)
+        self.assertEqual(len(big_beam_tables), 3)
         self.assertEqual(big_beam_tables[0][0]["title"], "大梁部材リスト")
         self.assertEqual(big_beam_tables[1][0]["title"], "大梁部材リスト (2)")
         self.assertEqual(sum(len(group.rows) for _, groups in big_beam_tables for group in groups), 93)
@@ -110,19 +110,22 @@ class OutputIntegrityTests(unittest.TestCase):
 
         draw_sheet(Capture(), sheet, self.template, DrawingMetadata())
         title_size = next(size for value, size, _ in captures if value == "大梁部材リスト")
-        body_sizes = {size for value, size, _ in captures if value != "大梁部材リスト"}
-        self.assertEqual(len(body_sizes), 1)
         self.assertAlmostEqual(title_size, 2.25)
-        unit = next(height for value, _, height in captures if value == "部件")
-        self.assertAlmostEqual(next(h for value, _, h in captures if value == "G1"), unit * 5)
-        self.assertTrue(all(abs(h - unit) < 1e-8 for value, _, h in captures if value not in {"G1", "大梁部材リスト"}))
+        headers = {"部件", "部位", "断面", "継手", "備考"}
+        self.assertEqual({value for value, _, _ in captures if value in headers}, headers)
+        for value, size, height in captures:
+            if value == "大梁部材リスト":
+                continue
+            self.assertAlmostEqual(size, 1.8 if value in headers else 1.3)
+            expected = 6.0 if value in headers else (5 if value == "G1" else 1) * 4.55
+            self.assertAlmostEqual(height, expected, msg=value)
 
     def test_impossible_width_is_not_hidden_by_shrinking(self):
         sheet = sheet_with([SectionRow(2, "G1", "大梁", section="梁" * 1000)])
         with self.assertRaisesRegex(DrawingError, "不会单独缩小"):
             _prepare_tables(sheet, self.template)
 
-    def test_actual_cells_stay_inside_with_one_font_per_table(self):
+    def test_actual_cells_use_title_header_and_body_heights(self):
         workbook = read_workbook(ROOT / "テスト用部材データ0904.xlsx", self.template)
         with tempfile.TemporaryDirectory() as directory:
             for sheet in workbook.sheets:
@@ -134,7 +137,7 @@ class OutputIntegrityTests(unittest.TestCase):
                     texts = [e for e in adapter.modelspace.query("TEXT")
                              if left <= e.dxf.insert.x <= right and 60 < e.dxf.insert.y < 290]
                     self.assertTrue(texts)
-                    self.assertEqual({round(e.dxf.height, 8) for e in texts}, {round(size, 8)})
+                    self.assertEqual({round(e.dxf.height, 8) for e in texts}, {round(size, 8), round(table["header_text_height"], 8), round(table["title_text_height"], 8)})
 
     def test_compatibility_unicode_and_plotstyle_references(self):
         with tempfile.TemporaryDirectory() as directory:

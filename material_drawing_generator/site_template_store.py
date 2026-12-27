@@ -132,10 +132,12 @@ class SiteTemplateStore:
             return None
         result = copy.deepcopy(record)
         # Saved GUI sites include a snapshot of the built-in layout. Upgrade
-        # only the former default pair, without rewriting the user's file.
+        # only former default pairs, without rewriting the user's file.
         layout = result.get("layout")
         grid = layout.get("dynamic_table_layout") if isinstance(layout, dict) else None
-        if isinstance(grid, dict) and (grid.get("fixed_text_height"), grid.get("fixed_row_height")) == (1.0, 2.5):
+        if isinstance(grid, dict) and (grid.get("fixed_text_height"), grid.get("fixed_row_height")) in (
+            (1.0, 2.5), (1.3, 3.5),
+        ):
             grid.update(fixed_text_height=DEFAULT_TEXT_HEIGHT, fixed_row_height=DEFAULT_ROW_HEIGHT)
         return result
 

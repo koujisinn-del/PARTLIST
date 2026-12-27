@@ -349,7 +349,13 @@ class MaterialOutputTests(unittest.TestCase):
             template = self.template().with_frame_dwg(frame)
             with self.assertRaisesRegex(ValueError, "可用列宽"):
                 _prepare_tables(sheet, template, plans[sheet.name])
-            template.data["dynamic_table_layout"]["auto_text_shrink_steps"] = 3
+            layout = template.data["dynamic_table_layout"]
+            layout["auto_text_shrink_steps"] = 3
+            with self.assertRaisesRegex(ValueError, "可用列宽|续表需要更多横向空间"):
+                _prepare_tables(sheet, template, plans[sheet.name])
+            # The dense five-category fixture needs its original compact grid.
+            # Retain the full 164-row export and DWG readback check on that grid.
+            layout.update(fixed_row_height=3.5, header_height=3.5, header_text_height=1.3)
             tables = _prepare_tables(sheet, template, plans[sheet.name])
             self.assertEqual({t["text_shrink_steps"] for t, _, _ in tables}, {3})
             render_dxf(source, sheet, template, DrawingMetadata(), plans[sheet.name])

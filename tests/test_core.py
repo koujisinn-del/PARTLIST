@@ -440,8 +440,10 @@ class GroupingTests(unittest.TestCase):
         adapter = CaptureAdapter()
         draw_sheet(adapter, sheet, template, DrawingMetadata())
         title = next(size for value, size in adapter.texts if value == "大梁部材リスト")
-        body_sizes = [size for value, size in adapter.texts if value in {"部件", "部位", "断面", "G1", "中央", "H-500"}]
-        self.assertGreaterEqual(len(body_sizes), 6)
+        labels = [size for value, size in adapter.texts if value in {"部件", "部位", "断面", "継手", "備考"}]
+        self.assertEqual(labels, [1.8] * 5)
+        body_sizes = [size for value, size in adapter.texts if value in {"G1", "中央", "H-500"}]
+        self.assertEqual(len(body_sizes), 3)
         self.assertEqual(title, 2.25)
         self.assertEqual(set(body_sizes), {1.3})
 
@@ -490,7 +492,11 @@ class SiteTemplateStoreTests(unittest.TestCase):
             for language in ("zh", "ja"):
                 data = SiteTemplate.load(default_template_path(language)).data
                 grid = data["dynamic_table_layout"]
-                self.assertEqual((grid["fixed_text_height"], grid["fixed_row_height"]), (1.3, 3.5))
+                self.assertEqual((grid["fixed_text_height"], grid["fixed_row_height"]), (1.3, 4.55))
+                grid.pop("header_height")
+                grid.pop("header_text_height")
+                grid.update(fixed_row_height=3.5)
+                store.save(language + "-previous", data, {})
                 grid.update(fixed_text_height=1.0, fixed_row_height=2.5)
                 store.save(language, data, {})
                 grid.update(fixed_row_height=4.0)
@@ -498,7 +504,8 @@ class SiteTemplateStoreTests(unittest.TestCase):
             before = path.read_bytes()
             for language in ("zh", "ja"):
                 reopened = SiteTemplateStore(language, path=path)
-                for name, expected in ((language, (1.3, 3.5)), (language + "-custom", (1.0, 4.0))):
+                for name, expected in ((language, (1.3, 4.55)), (language + "-previous", (1.3, 4.55)),
+                                       (language + "-custom", (1.0, 4.0))):
                     grid = reopened.get(name)["layout"]["dynamic_table_layout"]
                     self.assertEqual((grid["fixed_text_height"], grid["fixed_row_height"]), expected)
             self.assertEqual(path.read_bytes(), before)
