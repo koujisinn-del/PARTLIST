@@ -91,7 +91,7 @@ class OutputIntegrityTests(unittest.TestCase):
         self.assertEqual(len(big_beam_tables), 3)
         self.assertEqual(big_beam_tables[0][0]["title"], "大梁部材リスト")
         self.assertEqual([t["title"] for t, _ in big_beam_tables[1:]], ["", ""])
-        self.assertEqual([len(groups) for _, groups in big_beam_tables], [31, 31, 31])
+        self.assertEqual([len(groups) for _, groups in big_beam_tables], [45, 45, 3])
         self.assertEqual(sum(len(group.rows) for _, groups in big_beam_tables for group in groups), 93)
         self.assertEqual(sum(len(groups) for _, groups in big_beam_tables), 93)
 

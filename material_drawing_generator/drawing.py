@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from .models import MemberGroup, SheetData, normalized_text, source_text
 from .template import SiteTemplate
-from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT, balanced_row_counts
+from .table_layout_policy import DEFAULT_ROW_HEIGHT, DEFAULT_TEXT_HEIGHT
 from .runtime_paths import resource_root
 from .runtime_paths import user_data_root
 
@@ -1098,9 +1098,9 @@ def _table_row_height(
 
 
 def _take_group_rows(
-    groups: list[MemberGroup], capacity: int, *, exact: bool = False,
+    groups: list[MemberGroup], capacity: int,
 ) -> tuple[list[MemberGroup], list[MemberGroup]]:
-    """Pack whole groups, or slice at an already selected balanced boundary."""
+    """Fill down in order, keeping a group intact if it fits a full column."""
     if capacity <= 0:
         return [], groups
     placed: list[MemberGroup] = []
@@ -1115,7 +1115,7 @@ def _take_group_rows(
         if count > capacity - used:
             # If a group exceeds a full column it must split anyway. Use
             # the available space now so it doesn't force an extra column.
-            if used == capacity or (count <= capacity and not exact):
+            if used == capacity or count <= capacity:
                 break
             first_rows = group.rows[:capacity - used]
             rest_rows = group.rows[capacity - used:]
@@ -1276,7 +1276,6 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
         table_width = sum(c["width"] for c in source_table["columns"])
         remaining = all_groups
         columns = []
-        capacities = []
         while remaining:
             if columns:
                 current_x += CONTINUATION_GAP
@@ -1303,29 +1302,18 @@ def _prepare_tables_fixed(sheet: SheetData, template: SiteTemplate, material_pla
                 )
             if columns:
                 table["title"] = ""
-            columns.append(table)
-            capacities.append(capacity)
-            _, remaining = _take_group_rows(remaining, capacity)
+            column_groups, remaining = _take_group_rows(remaining, capacity)
+            columns.append((table, column_groups, size))
             current_x += table_width
 
-        first = columns[0]
+        first = columns[0][0]
         title_width = font.text_width_ex(first["title"], title_text_height)
         title_end = first["x"] + title_width
         if title_end + 0.6 > current_x + 1e-6:
             raise TableFitError(f"工作表“{sheet.name}”的标题“{first['title']}”超出表格宽度。")
         first["title_right"] = current_x
         first["title_rule_start"] = title_end + 1.5 * title_text_height
-        if len(columns) == 1:
-            continued.append((first, all_groups, size))
-        else:
-            # Repartition the original groups, not the preliminary fragments.
-            counts = balanced_row_counts([len(group.rows) for group in all_groups], capacities)
-            remaining = all_groups
-            for table, count in zip(columns, counts, strict=True):
-                column_groups, remaining = _take_group_rows(remaining, count, exact=True)
-                continued.append((table, column_groups, size))
-            if remaining:
-                raise DrawingError(f"工作表“{sheet.name}”续表未包含全部部件。")
+        continued.extend(columns)
         current_x += gap
     return continued
 

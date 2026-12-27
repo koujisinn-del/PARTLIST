@@ -30,7 +30,7 @@ class TableContinuationTests(unittest.TestCase):
     def test_header_space_is_reserved_on_both_sides_of_the_continuation_boundary(self):
         for language in ("zh", "ja"):
             template = SiteTemplate.load(default_template_path(language))
-            for count, expected in ((45, [45]), (46, [23, 23]), (67, [34, 33]), (91, [31, 30, 30])):
+            for count, expected in ((45, [45]), (46, [45, 1]), (67, [45, 22]), (91, [45, 45, 1])):
                 with self.subTest(language=language, count=count):
                     sheet = self.make_sheet([("G1", count, "大梁")])
                     tables = _prepare_tables(sheet, template)
@@ -74,14 +74,14 @@ class TableContinuationTests(unittest.TestCase):
         self.assertTrue(all(group.member_name == "BeamAb" for group in fragments))
         self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for row in sheet.source_rows])
         self.assertEqual(sum(len(group.rows) for group in fragments), 110)
-        self.assertEqual([len(group.rows) for group in fragments], [37, 37, 36])
+        self.assertEqual([len(group.rows) for group in fragments], [45, 45, 20])
         self.assertEqual([t["title"] for t, _, _ in columns], ["大梁部材リスト", "", ""])
 
     def test_oversized_group_can_share_both_columns_with_its_neighbours(self):
         sheet = self.make_sheet([("G1", 10, "大梁"), ("G2", 60, "大梁"), ("G3", 10, "大梁")])
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual([[(g.member_name, len(g.rows)) for g in groups] for _, groups, _ in columns],
-                         [[("G1", 10), ("G2", 30)], [("G2", 30), ("G3", 10)]])
+                         [[("G1", 10), ("G2", 35)], [("G2", 25), ("G3", 10)]])
         self.assertEqual(self.rows_in(columns), sheet.source_rows)
 
     def test_note_area_is_recomputed_at_each_continuation_position(self):
@@ -100,7 +100,7 @@ class TableContinuationTests(unittest.TestCase):
         layout["left"], layout["right"] = 230.0, 500.0
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(columns[0][0]["max_height"], 214.0)
-        self.assertEqual([len(groups[0].rows) for _, groups, _ in columns], [40, 30, 30])
+        self.assertEqual([len(groups[0].rows) for _, groups, _ in columns], [45, 30, 25])
 
     def test_shared_title_spans_only_its_category_and_preserves_whole_groups(self):
         from material_drawing_generator.drawing import CadAdapter
