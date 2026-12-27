@@ -90,7 +90,8 @@ class OutputIntegrityTests(unittest.TestCase):
         big_beam_tables = [(table, groups) for table, groups, _ in tables if table["category"] == "大梁"]
         self.assertEqual(len(big_beam_tables), 3)
         self.assertEqual(big_beam_tables[0][0]["title"], "大梁部材リスト")
-        self.assertEqual(big_beam_tables[1][0]["title"], "大梁部材リスト (2)")
+        self.assertEqual([t["title"] for t, _ in big_beam_tables[1:]], ["", ""])
+        self.assertEqual([len(groups) for _, groups in big_beam_tables], [31, 31, 31])
         self.assertEqual(sum(len(group.rows) for _, groups in big_beam_tables for group in groups), 93)
         self.assertEqual(sum(len(groups) for _, groups in big_beam_tables), 93)
 
@@ -137,7 +138,10 @@ class OutputIntegrityTests(unittest.TestCase):
                     texts = [e for e in adapter.modelspace.query("TEXT")
                              if left <= e.dxf.insert.x <= right and 60 < e.dxf.insert.y < 290]
                     self.assertTrue(texts)
-                    self.assertEqual({round(e.dxf.height, 8) for e in texts}, {round(size, 8), round(table["header_text_height"], 8), round(table["title_text_height"], 8)})
+                    expected = {round(size, 8), round(table["header_text_height"], 8)}
+                    if table["title"]:
+                        expected.add(round(table["title_text_height"], 8))
+                    self.assertEqual({round(e.dxf.height, 8) for e in texts}, expected)
 
     def test_compatibility_unicode_and_plotstyle_references(self):
         with tempfile.TemporaryDirectory() as directory:

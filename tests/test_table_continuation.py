@@ -30,7 +30,7 @@ class TableContinuationTests(unittest.TestCase):
     def test_header_space_is_reserved_on_both_sides_of_the_continuation_boundary(self):
         for language in ("zh", "ja"):
             template = SiteTemplate.load(default_template_path(language))
-            for count, expected in ((45, [45]), (46, [45, 1]), (91, [45, 45, 1])):
+            for count, expected in ((45, [45]), (46, [23, 23]), (67, [34, 33]), (91, [31, 30, 30])):
                 with self.subTest(language=language, count=count):
                     sheet = self.make_sheet([("G1", count, "大梁")])
                     tables = _prepare_tables(sheet, template)
@@ -56,7 +56,7 @@ class TableContinuationTests(unittest.TestCase):
         self.assertEqual(len(columns), 2)
         first, second = columns
         self.assertEqual(first[0]["title"], "大梁部材リスト")
-        self.assertEqual(second[0]["title"], "大梁部材リスト (2)")
+        self.assertEqual(second[0]["title"], "")
         self.assertEqual([group.member_name for group in first[1]], ["G1", "G3"])
         self.assertEqual([(g.member_name, len(g.rows)) for g in second[1]], [("g2", 40)])
         self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for group in sheet.groups for row in group.rows])
@@ -74,7 +74,15 @@ class TableContinuationTests(unittest.TestCase):
         self.assertTrue(all(group.member_name == "BeamAb" for group in fragments))
         self.assertEqual([row.source_row for row in self.rows_in(columns)], [row.source_row for row in sheet.source_rows])
         self.assertEqual(sum(len(group.rows) for group in fragments), 110)
-        self.assertEqual(columns[1][0]["title"], "大梁部材リスト (2)")
+        self.assertEqual([len(group.rows) for group in fragments], [37, 37, 36])
+        self.assertEqual([t["title"] for t, _, _ in columns], ["大梁部材リスト", "", ""])
+
+    def test_oversized_group_can_share_both_columns_with_its_neighbours(self):
+        sheet = self.make_sheet([("G1", 10, "大梁"), ("G2", 60, "大梁"), ("G3", 10, "大梁")])
+        columns = _prepare_tables(sheet, self.template)
+        self.assertEqual([[(g.member_name, len(g.rows)) for g in groups] for _, groups, _ in columns],
+                         [[("G1", 10), ("G2", 30)], [("G2", 30), ("G3", 10)]])
+        self.assertEqual(self.rows_in(columns), sheet.source_rows)
 
     def test_note_area_is_recomputed_at_each_continuation_position(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
@@ -92,7 +100,40 @@ class TableContinuationTests(unittest.TestCase):
         layout["left"], layout["right"] = 230.0, 500.0
         columns = _prepare_tables(sheet, self.template)
         self.assertEqual(columns[0][0]["max_height"], 214.0)
-        self.assertEqual(len(columns[0][1][0].rows), 45)
+        self.assertEqual([len(groups[0].rows) for _, groups, _ in columns], [40, 30, 30])
+
+    def test_shared_title_spans_only_its_category_and_preserves_whole_groups(self):
+        from material_drawing_generator.drawing import CadAdapter
+        sheet = self.make_sheet([("G1", 31, "大梁"), ("G2", 5, "大梁"),
+                                 ("G3", 31, "大梁"), ("b1", 4, "小梁")])
+        tables = _prepare_tables(sheet, self.template)
+        first, second, small = (t for t, _, _ in tables)
+        self.assertEqual([sum(len(g.rows) for g in groups) for _, groups, _ in tables], [36, 31, 4])
+        self.assertEqual(self.rows_in(tables), sheet.source_rows)
+        self.assertEqual(first["columns"], second["columns"])
+        def right(table):
+            return table["x"] + sum(c["width"] for c in table["columns"])
+        self.assertAlmostEqual(second["x"] - right(first), 2.0)
+        self.assertAlmostEqual(small["x"] - right(second), 8.0)
+        self.assertAlmostEqual(first["title_right"], right(second))
+        self.assertAlmostEqual(small["title_right"], right(small))
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = CadAdapter(Path(directory) / "columns.dxf", 420, 297)
+            self.assertEqual(draw_sheet(adapter, sheet, self.template, DrawingMetadata()), 71)
+            texts = list(adapter.modelspace.query("TEXT"))
+            self.assertEqual(sum(e.dxf.text == "断面" for e in texts), 3)
+            titles = [e for e in texts if "部材リスト" in e.dxf.text]
+            self.assertEqual([e.dxf.text for e in titles], ["大梁部材リスト", "小梁部材リスト"])
+            from ezdxf import bbox
+            for title, table in zip(titles, [first, small], strict=True):
+                self.assertAlmostEqual(title.dxf.insert.x, table["x"])
+                self.assertGreater(table["title_rule_start"], bbox.extents([title]).extmax.x)
+                rules = [e for e in adapter.modelspace.query("LINE")
+                         if abs(e.dxf.start.x - table["title_rule_start"]) < 1e-6
+                         and e.dxf.start.y > table["top"]]
+                self.assertEqual(len(rules), 1)
+                self.assertAlmostEqual(rules[0].dxf.end.x, table["title_right"])
+                self.assertAlmostEqual(rules[0].dxf.start.y, rules[0].dxf.end.y)
 
     def test_horizontal_shortage_and_zero_row_capacity_fail_clearly(self):
         sheet = self.make_sheet([("G1", 100, "大梁")])
@@ -143,8 +184,8 @@ class TableContinuationTests(unittest.TestCase):
         adapter = Capture()
         self.assertEqual(draw_sheet(adapter, sheet, self.template, DrawingMetadata()), 90)
         values = [value for value, *_ in adapter.texts]
-        self.assertIn("大梁部材リスト", values)
-        self.assertIn("大梁部材リスト (2)", values)
+        self.assertEqual(values.count("大梁部材リスト"), 1)
+        self.assertNotIn("大梁部材リスト (2)", values)
         self.assertEqual(values.count("G1"), 1)
         self.assertEqual(values.count("G2"), 1)
         self.assertEqual({size for value, size, *_ in adapter.texts if "部材リスト" not in value}, {1.3})
